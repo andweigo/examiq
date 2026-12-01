@@ -1,5 +1,13 @@
-import React, {useMemo, useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {memo, useCallback, useMemo, useState} from 'react';
+import {
+  FlatList,
+  ListRenderItemInfo,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {
@@ -11,6 +19,7 @@ import {
   OwlMascot,
   PillButton,
   ScreenLayout,
+  SearchIcon,
   SegmentedControl,
 } from '@components/index';
 import {StudentRecordView} from '@data/database/SeedData';
@@ -24,9 +33,43 @@ import {
 import {RootRoute, RootStackParamList} from '@navigation/routes';
 import {Colors} from '@theme/colors';
 import {Radii} from '@theme/spacing';
+import {DashboardSorter} from '@utils/DashboardSorter';
 
 const CSV_EXAMPLE_PLACEHOLDER =
   'e.g. Carlo Bautista, Grade 10 Rizal\nMikaela Cruz, Grade 10 Bonifacio';
+
+interface StudentRowProps {
+  student: StudentRecordView;
+  onEdit: (student: StudentRecordView) => void;
+}
+
+const StudentRosterRow = memo<StudentRowProps>(({student, onEdit}) => (
+  <Pressable
+    onPress={() => onEdit(student)}
+    style={({pressed}) => [styles.row, pressed && styles.pressed]}>
+    <View style={styles.rowTextCol}>
+      <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
+        {student.name}
+      </Text>
+      <Text style={styles.meta} numberOfLines={1} ellipsizeMode="tail">
+        {student.id} · {student.section}
+      </Text>
+    </View>
+    <View style={styles.editPill}>
+      <Text style={styles.editText}>Edit</Text>
+    </View>
+  </Pressable>
+));
+
+function extractImportErrorMessage(err: unknown): string {
+  if (err && typeof err === 'object' && 'message' in err) {
+    const raw = String((err as {message?: unknown}).message ?? '').trim();
+    if (raw) {
+      return raw;
+    }
+  }
+  return 'Unsupported or unreadable file. Please pick an Excel (.xlsx) or CSV (.csv) file.';
+}
 
 export const StudentsScreen: React.FC = () => {
   const navigation =
@@ -37,6 +80,7 @@ export const StudentsScreen: React.FC = () => {
   const {showToast} = useToast();
 
   const [sectionFilter, setSectionFilter] = useState('All');
+  const [searchQuery, setSearchQuery] = useState('');
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addMode, setAddMode] = useState<'single' | 'excel'>('single');
   const [newName, setNewName] = useState('');
@@ -45,6 +89,7 @@ export const StudentsScreen: React.FC = () => {
   const [csvDraft, setCsvDraft] = useState('');
   const [pickedFile, setPickedFile] =
     useState<PickedSpreadsheetResult | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [pickingFile, setPickingFile] = useState(false);
 
   const [editingStudent, setEditingStudent] =
@@ -54,7 +99,10 @@ export const StudentsScreen: React.FC = () => {
   const [editSection, setEditSection] = useState('');
 
   const sectionLabels = useMemo(
-    () => classes.map(c => `${c.grade} ${c.section}`),
+    () =>
+      classes
+        .map(c => `${c.grade} ${c.section}`.trim())
+        .sort(DashboardSorter.compareNatural),
     [classes],
   );
 
@@ -69,18 +117,41 @@ export const StudentsScreen: React.FC = () => {
     [sectionLabels],
   );
 
-  const filteredStudents =
-    sectionFilter === 'All'
-      ? students
-      : students.filter(s => s.section === sectionFilter);
+  const activeSectionFilter =
+    sectionFilter === 'All' || sectionLabels.includes(sectionFilter)
+      ? sectionFilter
+      : 'All';
+
+  const filteredStudents = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const sectionLower = activeSectionFilter.toLowerCase();
+    return students.filter(s => {
+      if (
+        activeSectionFilter !== 'All' &&
+        s.section.trim().toLowerCase() !== sectionLower
+      ) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
+        s.name.toLowerCase().includes(query) ||
+        s.id.toLowerCase().includes(query) ||
+        s.section.toLowerCase().includes(query)
+      );
+    });
+  }, [students, activeSectionFilter, searchQuery]);
 
   const closeAddModal = () => {
     setAddModalOpen(false);
     setPickedFile(null);
+    setImportError(null);
   };
 
   const handlePickSpreadsheet = async () => {
     setPickingFile(true);
+    setImportError(null);
     try {
       const result = await container.filePickerEngine.pickSpreadsheet();
       if (!result) {
@@ -90,13 +161,20 @@ export const StudentsScreen: React.FC = () => {
         return;
       }
       if (result.rows.length === 0) {
-        showToast('No students found');
+        setPickedFile(null);
+        setImportError(
+          `No student rows were detected in "${result.fileName}". Include at least a Full Name column (optional ID and Section columns).`,
+        );
+        showToast('No students found in file');
         return;
       }
       setPickedFile(result);
       showToast(`Loaded ${result.rows.length} rows`);
-    } catch {
-      showToast('Could not read file');
+    } catch (err: unknown) {
+      const message = extractImportErrorMessage(err);
+      setPickedFile(null);
+      setImportError(message);
+      showToast('Unsupported document type');
     } finally {
       setPickingFile(false);
     }
@@ -133,7 +211,9 @@ export const StudentsScreen: React.FC = () => {
       closeAddModal();
       if (summary.addedCount === 0) {
         showToast(
-          summary.skippedDuplicates > 0 ? 'All rows already exist' : 'None imported',
+          summary.skippedDuplicates > 0
+            ? 'All rows already exist'
+            : 'None imported',
         );
         return;
       }
@@ -165,12 +245,12 @@ export const StudentsScreen: React.FC = () => {
     showToast(`Imported ${count} students`);
   };
 
-  const openEdit = (student: StudentRecordView) => {
+  const openEdit = useCallback((student: StudentRecordView) => {
     setEditingStudent(student);
     setEditStudentId(student.id);
     setEditName(student.name);
     setEditSection(student.section);
-  };
+  }, []);
 
   const handleSaveEdit = () => {
     if (!editingStudent) {
@@ -210,66 +290,111 @@ export const StudentsScreen: React.FC = () => {
       ? `Import ${pickedFile.rows.length} students`
       : 'Import pasted list';
 
+  const renderItem = useCallback(
+    ({item}: ListRenderItemInfo<StudentRecordView>) => (
+      <StudentRosterRow student={item} onEdit={openEdit} />
+    ),
+    [openEdit],
+  );
+
+  const keyExtractor = useCallback((item: StudentRecordView) => item.id, []);
+
   return (
-    <ScreenLayout activeTab="profile">
-      <BackHeader
-        onBack={() => navigation.navigate(RootRoute.Profile)}
-        right={
-          <Pressable
-            onPress={() => {
-              setAddMode('single');
-              setNewName('');
-              setNewStudentId('');
-              setNewSection(sectionLabels[0] ?? '');
-              setCsvDraft('');
-              setPickedFile(null);
-              setAddModalOpen(true);
-            }}>
-            <Text style={styles.actionPurple}>+ Add / Excel</Text>
-          </Pressable>
+    <ScreenLayout activeTab="profile" scrollable={false}>
+      <FlatList
+        data={filteredStudents}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        initialNumToRender={20}
+        maxToRenderPerBatch={20}
+        windowSize={7}
+        removeClippedSubviews
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          <View>
+            <BackHeader
+              onBack={() => navigation.navigate(RootRoute.Profile)}
+              right={
+                <Pressable
+                  hitSlop={8}
+                  onPress={() => {
+                    setAddMode('single');
+                    setNewName('');
+                    setNewStudentId('');
+                    setNewSection(sectionLabels[0] ?? '');
+                    setCsvDraft('');
+                    setPickedFile(null);
+                    setImportError(null);
+                    setAddModalOpen(true);
+                  }}>
+                  <Text style={styles.actionPurple}>+ Add / Excel</Text>
+                </Pressable>
+              }
+            />
+
+            <DisplayHeading
+              lightText="Student"
+              boldText="roster"
+              style={styles.heading}
+            />
+
+            {students.length > 0 ? (
+              <View style={styles.searchBox}>
+                <SearchIcon size={15} color={Colors.inkMuted} />
+                <TextInput
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  placeholder="Search student name, ID, or section..."
+                  placeholderTextColor={Colors.inkPlaceholder}
+                  style={styles.searchInput}
+                  returnKeyType="search"
+                />
+                {searchQuery.length > 0 ? (
+                  <Pressable
+                    onPress={() => setSearchQuery('')}
+                    hitSlop={8}
+                    style={styles.clearBtn}>
+                    <Text style={styles.clearBtnText}>×</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
+            <FilterPills
+              size="sm"
+              options={filterOptions}
+              value={activeSectionFilter}
+              onChange={setSectionFilter}
+              style={styles.filterPills}
+            />
+
+            {students.length > 0 ? (
+              <Text style={styles.countMeta}>
+                Showing {filteredStudents.length} of {students.length}{' '}
+                {students.length === 1 ? 'student' : 'students'}
+              </Text>
+            ) : null}
+          </View>
         }
-      />
-
-      <DisplayHeading
-        lightText="Student"
-        boldText="roster"
-        style={styles.heading}
-      />
-
-      <FilterPills
-        size="sm"
-        options={filterOptions}
-        value={sectionFilter}
-        onChange={setSectionFilter}
-        style={styles.filterPills}
-      />
-
-      <View>
-        {filteredStudents.length === 0 ? (
+        ListEmptyComponent={
           <View style={styles.emptyBox}>
             <OwlMascot pose="empty" size={96} />
-            <Text style={styles.emptyTitle}>No students in this list yet</Text>
+            <Text style={styles.emptyTitle}>
+              {searchQuery.trim()
+                ? 'No matching students'
+                : 'No students in this list yet'}
+            </Text>
             <Text style={styles.emptySub}>
-              Tap + Add / Excel above to add students manually or import a
-              saved spreadsheet.
+              {searchQuery.trim()
+                ? 'Try a different name, ID, or switch the section filter.'
+                : 'Tap + Add / Excel above to add students manually or import a saved spreadsheet.'}
             </Text>
           </View>
-        ) : (
-          filteredStudents.map(student => (
-            <View key={student.id} style={styles.row}>
-              <View>
-                <Text style={styles.name}>{student.name}</Text>
-                <Text style={styles.meta}>
-                  {student.id} · {student.section}
-                </Text>
-              </View>
-              <Pressable onPress={() => openEdit(student)}>
-                <Text style={styles.editText}>Edit</Text>
-              </Pressable>
-            </View>
-          ))
-        )}
-      </View>
+        }
+      />
 
       {/* Minimalist Add Manual / Import Excel (.xlsx / .csv) Modal */}
       <FormModal
@@ -298,6 +423,7 @@ export const StudentsScreen: React.FC = () => {
           value={addMode}
           onChange={mode => {
             setAddMode(mode);
+            setImportError(null);
             if (mode === 'single') {
               setPickedFile(null);
             }
@@ -344,6 +470,15 @@ export const StudentsScreen: React.FC = () => {
               variant="lime"
               onPress={handlePickSpreadsheet}
             />
+
+            {importError ? (
+              <View style={styles.errorBanner}>
+                <Text style={styles.errorBannerTitle}>
+                  Unsupported or invalid document
+                </Text>
+                <Text style={styles.errorBannerBody}>{importError}</Text>
+              </View>
+            ) : null}
 
             {pickedFile ? (
               <View style={styles.previewCard}>
@@ -440,14 +575,14 @@ export const StudentsScreen: React.FC = () => {
           label="Full name"
           value={editName}
           onChangeText={setEditName}
-          placeholder="Student full name"
+          placeholder="e.g. Marco Santos"
         />
 
         <MinimalField
           label="Student ID / LRN"
           value={editStudentId}
           onChangeText={setEditStudentId}
-          placeholder="2026-0001 or LRN"
+          placeholder="e.g. 2026-0001"
           autoCapitalize="characters"
         />
 
@@ -467,6 +602,11 @@ export const StudentsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  listContent: {
+    paddingTop: 16,
+    paddingBottom: 32,
+    flexGrow: 1,
+  },
   actionPurple: {
     fontSize: 12,
     fontWeight: '600',
@@ -475,16 +615,64 @@ const styles = StyleSheet.create({
   heading: {
     marginBottom: 14,
   },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.surfaceWhite,
+    borderWidth: 1,
+    borderColor: Colors.hairlineLight,
+    borderRadius: Radii.pill,
+    paddingHorizontal: 14,
+    height: 42,
+    marginBottom: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.inkPrimary,
+    paddingVertical: 0,
+  },
+  clearBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: Colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.inkSecondary,
+    lineHeight: 16,
+  },
   filterPills: {
-    marginBottom: 12,
+    marginBottom: 10,
+  },
+  countMeta: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: Colors.inkMuted,
+    marginBottom: 4,
+    paddingHorizontal: 2,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: Colors.hairlineLight,
+  },
+  rowTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  pressed: {
+    opacity: 0.72,
   },
   name: {
     fontSize: 14,
@@ -494,12 +682,18 @@ const styles = StyleSheet.create({
   meta: {
     fontSize: 12,
     color: Colors.inkMuted,
-    marginTop: 2,
+  },
+  editPill: {
+    flexShrink: 0,
+    backgroundColor: Colors.surfaceMuted,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radii.pill,
   },
   editText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '600',
-    color: Colors.inkMuted,
+    color: Colors.inkPrimary,
   },
   group: {
     gap: 8,
@@ -512,6 +706,25 @@ const styles = StyleSheet.create({
   },
   excelSection: {
     gap: 12,
+  },
+  errorBanner: {
+    backgroundColor: '#FDE8E0',
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: '#F6B8A2',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 3,
+  },
+  errorBannerTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.coralDeep,
+  },
+  errorBannerBody: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: Colors.inkPrimary,
   },
   previewCard: {
     backgroundColor: Colors.canvasLight,

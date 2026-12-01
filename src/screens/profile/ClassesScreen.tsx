@@ -1,5 +1,13 @@
-import React, {useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {memo, useCallback, useMemo, useState} from 'react';
+import {
+  FlatList,
+  ListRenderItemInfo,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {
@@ -10,11 +18,39 @@ import {
   OwlMascot,
   PillButton,
   ScreenLayout,
+  SearchIcon,
 } from '@components/index';
 import {ClassSectionView} from '@data/database/SeedData';
 import {useExams, useProfileSettings, useRoster, useToast} from '@hooks/index';
 import {RootRoute, RootStackParamList} from '@navigation/routes';
 import {Colors} from '@theme/colors';
+import {Radii} from '@theme/spacing';
+import {DashboardSorter} from '@utils/DashboardSorter';
+
+interface ClassRowProps {
+  cls: ClassSectionView;
+  onPress: (cls: ClassSectionView) => void;
+}
+
+const ClassSectionRow = memo<ClassRowProps>(({cls, onPress}) => (
+  <Pressable
+    onPress={() => onPress(cls)}
+    style={({pressed}) => [styles.row, pressed && styles.pressed]}>
+    <View style={styles.rowTextCol}>
+      <Text style={styles.title} numberOfLines={1} ellipsizeMode="tail">
+        {cls.grade} · {cls.section}
+      </Text>
+      <Text style={styles.meta} numberOfLines={1} ellipsizeMode="tail">
+        Advisor: {cls.advisor}
+      </Text>
+    </View>
+    <View style={styles.countPill}>
+      <Text style={styles.count} numberOfLines={1}>
+        {cls.students} {cls.students === 1 ? 'student' : 'students'}
+      </Text>
+    </View>
+  </Pressable>
+));
 
 export const ClassesScreen: React.FC = () => {
   const navigation =
@@ -24,11 +60,42 @@ export const ClassesScreen: React.FC = () => {
   const {teacher} = useProfileSettings();
   const {showToast} = useToast();
 
+  const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ClassSectionView | null>(null);
   const [grade, setGrade] = useState('');
   const [section, setSection] = useState('');
   const [advisor, setAdvisor] = useState('');
+
+  const sortedClasses = useMemo(
+    () =>
+      [...classes].sort((a, b) =>
+        DashboardSorter.compareNatural(
+          `${a.grade} ${a.section}`,
+          `${b.grade} ${b.section}`,
+        ),
+      ),
+    [classes],
+  );
+
+  const filteredClasses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      return sortedClasses;
+    }
+    return sortedClasses.filter(
+      cls =>
+        cls.grade.toLowerCase().includes(q) ||
+        cls.section.toLowerCase().includes(q) ||
+        cls.advisor.toLowerCase().includes(q) ||
+        `${cls.grade} ${cls.section}`.toLowerCase().includes(q),
+    );
+  }, [sortedClasses, searchQuery]);
+
+  const totalStudentsCount = useMemo(
+    () => classes.reduce((sum, cls) => sum + cls.students, 0),
+    [classes],
+  );
 
   const openAdd = () => {
     setEditing(null);
@@ -38,13 +105,13 @@ export const ClassesScreen: React.FC = () => {
     setModalOpen(true);
   };
 
-  const openEdit = (cls: ClassSectionView) => {
+  const openEdit = useCallback((cls: ClassSectionView) => {
     setEditing(cls);
     setGrade(cls.grade);
     setSection(cls.section);
     setAdvisor(cls.advisor);
     setModalOpen(true);
-  };
+  }, []);
 
   const handleSave = () => {
     if (!grade.trim()) {
@@ -83,49 +150,93 @@ export const ClassesScreen: React.FC = () => {
     showToast(`Removed ${editing.grade} · ${editing.section}`);
   };
 
+  const renderItem = useCallback(
+    ({item}: ListRenderItemInfo<ClassSectionView>) => (
+      <ClassSectionRow cls={item} onPress={openEdit} />
+    ),
+    [openEdit],
+  );
+
+  const keyExtractor = useCallback((item: ClassSectionView) => item.id, []);
+
   return (
-    <ScreenLayout activeTab="profile">
-      <BackHeader
-        onBack={() => navigation.navigate(RootRoute.Profile)}
-        right={
-          <Pressable onPress={openAdd}>
-            <Text style={styles.actionPurple}>+ Section</Text>
-          </Pressable>
+    <ScreenLayout activeTab="profile" scrollable={false}>
+      <FlatList
+        data={filteredClasses}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        initialNumToRender={18}
+        maxToRenderPerBatch={18}
+        windowSize={7}
+        removeClippedSubviews
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          <View>
+            <BackHeader
+              onBack={() => navigation.navigate(RootRoute.Profile)}
+              right={
+                <Pressable onPress={openAdd} hitSlop={8}>
+                  <Text style={styles.actionPurple}>+ Section</Text>
+                </Pressable>
+              }
+            />
+
+            <DisplayHeading
+              lightText="Classes &"
+              boldText="sections"
+              style={styles.heading}
+            />
+
+            {classes.length > 0 ? (
+              <View style={styles.searchSection}>
+                <View style={styles.searchBox}>
+                  <SearchIcon size={15} color={Colors.inkMuted} />
+                  <TextInput
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    placeholder="Search grade, section, or advisor..."
+                    placeholderTextColor={Colors.inkPlaceholder}
+                    style={styles.searchInput}
+                    returnKeyType="search"
+                  />
+                  {searchQuery.length > 0 ? (
+                    <Pressable
+                      onPress={() => setSearchQuery('')}
+                      hitSlop={8}
+                      style={styles.clearBtn}>
+                      <Text style={styles.clearBtnText}>×</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <Text style={styles.summaryMeta}>
+                  {filteredClasses.length} of {classes.length}{' '}
+                  {classes.length === 1 ? 'section' : 'sections'} ·{' '}
+                  {totalStudentsCount}{' '}
+                  {totalStudentsCount === 1 ? 'student' : 'students'}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         }
-      />
-
-      <DisplayHeading
-        lightText="Classes &"
-        boldText="sections"
-        style={styles.heading}
-      />
-
-      <View>
-        {classes.length === 0 ? (
+        ListEmptyComponent={
           <View style={styles.emptyBox}>
             <OwlMascot pose="empty" size={96} />
-            <Text style={styles.emptyTitle}>No classes or sections yet</Text>
+            <Text style={styles.emptyTitle}>
+              {searchQuery.trim()
+                ? 'No matching sections'
+                : 'No classes or sections yet'}
+            </Text>
             <Text style={styles.emptySub}>
-              Tap + Section above to create your first class section.
+              {searchQuery.trim()
+                ? 'Try a different grade level, section name, or advisor.'
+                : 'Tap + Section above to create your first class section.'}
             </Text>
           </View>
-        ) : (
-          classes.map(cls => (
-            <Pressable
-              key={cls.id}
-              onPress={() => openEdit(cls)}
-              style={({pressed}) => [styles.row, pressed && styles.pressed]}>
-              <View>
-                <Text style={styles.title}>
-                  {cls.grade} · {cls.section}
-                </Text>
-                <Text style={styles.meta}>Advisor: {cls.advisor}</Text>
-              </View>
-              <Text style={styles.count}>{cls.students} students</Text>
-            </Pressable>
-          ))
-        )}
-      </View>
+        }
+      />
 
       <FormModal
         visible={modalOpen}
@@ -179,21 +290,73 @@ export const ClassesScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  listContent: {
+    paddingTop: 16,
+    paddingBottom: 32,
+    flexGrow: 1,
+  },
   actionPurple: {
     fontSize: 12,
     fontWeight: '600',
     color: Colors.purpleDeep,
   },
   heading: {
-    marginBottom: 20,
+    marginBottom: 14,
+  },
+  searchSection: {
+    gap: 8,
+    marginBottom: 10,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.surfaceWhite,
+    borderWidth: 1,
+    borderColor: Colors.hairlineLight,
+    borderRadius: Radii.pill,
+    paddingHorizontal: 14,
+    height: 42,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.inkPrimary,
+    paddingVertical: 0,
+  },
+  clearBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: Colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.inkSecondary,
+    lineHeight: 16,
+  },
+  summaryMeta: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: Colors.inkMuted,
+    paddingHorizontal: 2,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 16,
+    gap: 12,
+    paddingVertical: 15,
     borderBottomWidth: 1,
     borderBottomColor: Colors.hairlineLight,
+  },
+  rowTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
   },
   pressed: {
     opacity: 0.72,
@@ -206,12 +369,19 @@ const styles = StyleSheet.create({
   meta: {
     fontSize: 12,
     color: Colors.inkMuted,
-    marginTop: 2,
+  },
+  countPill: {
+    flexShrink: 0,
+    backgroundColor: Colors.surfaceMuted,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
   },
   count: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
     color: Colors.inkPrimary,
+    fontVariant: ['tabular-nums'],
   },
   twoCol: {
     flexDirection: 'row',
@@ -231,6 +401,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.inkMuted,
     textAlign: 'center',
+    lineHeight: 17,
   },
   modalActions: {
     flexDirection: 'row',

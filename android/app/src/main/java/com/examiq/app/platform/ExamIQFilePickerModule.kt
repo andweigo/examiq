@@ -161,8 +161,72 @@ class ExamIQFilePickerModule(private val reactContext: ReactApplicationContext) 
     } ?: ByteArray(0)
   }
 
+  private fun extractExtension(fileName: String): String {
+    val clean = fileName.substringAfterLast('/').substringAfterLast('\\')
+    val dot = clean.lastIndexOf('.')
+    return if (dot in 1 until clean.length - 1) clean.substring(dot + 1).lowercase() else ""
+  }
+
+  private fun hasZipHeader(bytes: ByteArray): Boolean =
+    bytes.size >= 4 &&
+      bytes[0] == 0x50.toByte() &&
+      bytes[1] == 0x4B.toByte() &&
+      (bytes[2] == 0x03.toByte() || bytes[2] == 0x05.toByte() || bytes[2] == 0x07.toByte())
+
+  private fun hasOle2Header(bytes: ByteArray): Boolean =
+    bytes.size >= 4 &&
+      bytes[0] == 0xD0.toByte() &&
+      bytes[1] == 0xCF.toByte() &&
+      bytes[2] == 0x11.toByte() &&
+      bytes[3] == 0xE0.toByte()
+
+  private fun hasSqliteHeader(bytes: ByteArray): Boolean {
+    if (bytes.size < 16) return false
+    val magic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+    for (i in magic.indices) {
+      if (bytes[i] != magic[i]) return false
+    }
+    return true
+  }
+
+  private fun looksLikeBinaryFile(bytes: ByteArray): Boolean {
+    if (bytes.size >= 4) {
+      // PDF (%PDF), PNG (\x89PNG), JPEG (\xFF\xD8\xFF), GIF (GIF8), SQLite
+      val header = String(bytes, 0, minOf(bytes.size, 16), Charsets.ISO_8859_1)
+      if (header.startsWith("%PDF") || header.startsWith("GIF8") || hasSqliteHeader(bytes)) {
+        return true
+      }
+      if (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()) {
+        return true
+      }
+      if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
+        return true
+      }
+    }
+    val sampleLen = minOf(bytes.size, 2048)
+    var controlCount = 0
+    for (i in 0 until sampleLen) {
+      val b = bytes[i].toInt() and 0xFF
+      if (b == 0) return true
+      if (b < 0x09 || (b in 0x0E..0x1F)) {
+        controlCount++
+      }
+    }
+    return sampleLen > 0 && controlCount.toDouble() / sampleLen.toDouble() > 0.08
+  }
+
   private fun handleBackupUri(uri: Uri, promise: Promise) {
     val fileName = queryDisplayName(uri)
+    val ext = extractExtension(fileName)
+    val allowedBackupExts = setOf("db", "sqlite", "sqlite3", "json", "enc")
+    if (ext.isNotEmpty() && ext !in allowedBackupExts) {
+      promise.reject(
+        "UNSUPPORTED_BACKUP_TYPE",
+        "Unsupported document (.$ext). Please choose an ExamIQ .db or .json backup file."
+      )
+      return
+    }
+
     val bytes = readAllBytes(uri)
     if (bytes.isEmpty()) {
       promise.reject("EMPTY_FILE", "Selected backup file is empty.")
@@ -172,16 +236,34 @@ class ExamIQFilePickerModule(private val reactContext: ReactApplicationContext) 
     val previewText = String(bytes, 0, minOf(bytes.size, 64), Charsets.UTF_8)
       .removePrefix("\uFEFF")
       .trimStart()
-    val isJson = fileName.endsWith(".json", ignoreCase = true) ||
-      previewText.startsWith("{")
+    val isJson = ext == "json" || previewText.startsWith("{")
 
     if (isJson) {
+      val fullText = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
+      try {
+        org.json.JSONObject(fullText)
+      } catch (_: Exception) {
+        promise.reject(
+          "INVALID_BACKUP_JSON",
+          "The selected .json file is not a valid ExamIQ backup snapshot."
+        )
+        return
+      }
       val map = Arguments.createMap().apply {
         putString("fileName", fileName)
         putString("format", "json")
-        putString("payloadJson", String(bytes, Charsets.UTF_8).removePrefix("\uFEFF"))
+        putString("payloadJson", fullText)
       }
       promise.resolve(map)
+      return
+    }
+
+    val isEncryptedBackup = fileName.endsWith(".enc.db", ignoreCase = true) || ext == "enc"
+    if (!hasSqliteHeader(bytes) && !isEncryptedBackup) {
+      promise.reject(
+        "UNSUPPORTED_BACKUP_TYPE",
+        "Unsupported file format. Please select a valid ExamIQ .db or .json backup file."
+      )
       return
     }
 
@@ -198,21 +280,68 @@ class ExamIQFilePickerModule(private val reactContext: ReactApplicationContext) 
 
   private fun handleSpreadsheetUri(uri: Uri, promise: Promise) {
     val fileName = queryDisplayName(uri)
+    val ext = extractExtension(fileName)
+    val allowedRosterExts = setOf("xlsx", "csv", "tsv", "txt")
+
+    if (ext == "xls") {
+      promise.reject(
+        "UNSUPPORTED_LEGACY_XLS",
+        "Legacy Excel (.xls) files are not supported. Save the spreadsheet as .xlsx or .csv and try again."
+      )
+      return
+    }
+
+    if (ext.isNotEmpty() && ext !in allowedRosterExts) {
+      promise.reject(
+        "UNSUPPORTED_FILE_TYPE",
+        "Unsupported document (.$ext). Please import an Excel (.xlsx) or CSV (.csv) student list."
+      )
+      return
+    }
+
     val bytes = readAllBytes(uri)
     if (bytes.isEmpty()) {
       promise.reject("EMPTY_FILE", "Selected spreadsheet file is empty.")
       return
     }
 
-    // Detect ZIP magic header (PK\x03\x04) for .xlsx workbooks vs CSV/text
-    val isXlsx = bytes.size >= 4 &&
-      bytes[0] == 0x50.toByte() &&
-      bytes[1] == 0x4B.toByte()
+    if (hasOle2Header(bytes)) {
+      promise.reject(
+        "UNSUPPORTED_LEGACY_XLS",
+        "Legacy binary Office files (.xls / .doc) are not supported. Save as .xlsx or .csv first."
+      )
+      return
+    }
 
-    val rawRows: List<List<String>> = if (isXlsx) {
-      parseXlsxRows(bytes)
+    val isZip = hasZipHeader(bytes)
+    if (ext == "xlsx" && !isZip) {
+      promise.reject(
+        "INVALID_XLSX",
+        "This .xlsx file appears corrupted or invalid. Re-export it as .xlsx or .csv and try again."
+      )
+      return
+    }
+
+    val rawRows: List<List<String>> = if (isZip) {
+      val parsed = parseXlsxRowsOrNull(bytes)
+      if (parsed == null) {
+        val label = if (ext.isNotEmpty()) ".$ext" else "ZIP archive"
+        promise.reject(
+          "UNSUPPORTED_FILE_TYPE",
+          "Unsupported file ($label). Only valid Excel (.xlsx) workbooks or CSV (.csv) files can be imported."
+        )
+        return
+      }
+      parsed
     } else {
-      parseCsvRows(String(bytes, Charsets.UTF_8))
+      if (looksLikeBinaryFile(bytes)) {
+        promise.reject(
+          "UNSUPPORTED_FILE_TYPE",
+          "Unsupported binary file. Please import an Excel (.xlsx) or CSV (.csv) student roster."
+        )
+        return
+      }
+      parseCsvRows(String(bytes, Charsets.UTF_8).removePrefix("\uFEFF"))
     }
 
     val normalized = normalizeRosterRows(rawRows)
@@ -228,7 +357,7 @@ class ExamIQFilePickerModule(private val reactContext: ReactApplicationContext) 
 
     val result = Arguments.createMap().apply {
       putString("fileName", fileName)
-      putString("fileType", if (isXlsx) "xlsx" else "csv")
+      putString("fileType", if (isZip) "xlsx" else "csv")
       putArray("rows", rowsArray)
     }
     promise.resolve(result)
@@ -266,26 +395,31 @@ class ExamIQFilePickerModule(private val reactContext: ReactApplicationContext) 
 
   /**
    * Pure-Kotlin offline .xlsx workbook reader (reads xl/sharedStrings.xml + first xl/worksheets/sheet*.xml).
+   * Returns null if the ZIP archive does not contain an Excel worksheet (e.g. .docx, .pptx, .zip).
    */
-  private fun parseXlsxRows(zipBytes: ByteArray): List<List<String>> {
+  private fun parseXlsxRowsOrNull(zipBytes: ByteArray): List<List<String>>? {
     var sharedStringsXml: ByteArray? = null
     var sheetXml: ByteArray? = null
 
-    ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-      while (true) {
-        val entry = zis.nextEntry ?: break
-        val name = entry.name.lowercase()
-        if (name == "xl/sharedstrings.xml") {
-          sharedStringsXml = zis.readBytes()
-        } else if (sheetXml == null && name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
-          sheetXml = zis.readBytes()
+    try {
+      ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+        while (true) {
+          val entry = zis.nextEntry ?: break
+          val name = entry.name.lowercase()
+          if (name == "xl/sharedstrings.xml") {
+            sharedStringsXml = zis.readBytes()
+          } else if (sheetXml == null && name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
+            sheetXml = zis.readBytes()
+          }
+          zis.closeEntry()
         }
-        zis.closeEntry()
       }
+    } catch (_: Exception) {
+      return null
     }
 
+    val targetSheet = sheetXml ?: return null
     val sharedStrings = sharedStringsXml?.let { parseSharedStrings(it) } ?: emptyList()
-    val targetSheet = sheetXml ?: return emptyList()
     return parseWorksheetXml(targetSheet, sharedStrings)
   }
 

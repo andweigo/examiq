@@ -32,7 +32,7 @@ export const ExamGeneratorScreen: React.FC = () => {
     selectedGeneratorStudent,
     service: rosterService,
   } = useRoster(selectedExam.section);
-  const {service: profileService} = useProfileSettings();
+  const {teacher, service: profileService} = useProfileSettings();
   const {qrCodec, pdfEngine} = useServices();
   const {showToast} = useToast();
 
@@ -132,6 +132,7 @@ export const ExamGeneratorScreen: React.FC = () => {
         selectedExam.term,
         selectedExam.paperSize,
         sectionStudents.map((student, idx) => ({
+          schoolName: teacher.school,
           subject: selectedExam.subject,
           term: selectedExam.term,
           date: selectedExam.date,

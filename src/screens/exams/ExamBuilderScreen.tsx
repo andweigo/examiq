@@ -1,10 +1,12 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {ComponentRef, useCallback, useEffect, useRef, useState} from 'react';
 import {
   BackHandler,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
@@ -48,9 +50,17 @@ export const ExamBuilderScreen: React.FC = () => {
   } = useExams();
   const {showToast} = useToast();
 
+  const {width: windowWidth, height: windowHeight} = useWindowDimensions();
+  const moreBtnRefs = useRef<Record<number, ComponentRef<typeof View> | null>>(
+    {},
+  );
   const [questionModalOpen, setQuestionModalOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
-  const [menuOpenIndex, setMenuOpenIndex] = useState<number | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<{
+    index: number;
+    top: number;
+    right: number;
+  } | null>(null);
   const [questionKind, setQuestionKind] = useState<QuestionKind>('mcq');
   const [prompt, setPrompt] = useState('');
   const [choiceA, setChoiceA] = useState('');
@@ -79,8 +89,36 @@ export const ExamBuilderScreen: React.FC = () => {
     }
   }, [selectedExam.id, answerKey.length, mcqQuestions.length, service]);
 
+  const closeQuestionMenu = useCallback(() => {
+    setMenuAnchor(null);
+  }, []);
+
+  const openQuestionMenu = useCallback(
+    (idx: number) => {
+      if (menuAnchor?.index === idx) {
+        setMenuAnchor(null);
+        return;
+      }
+      const btnNode = moreBtnRefs.current[idx];
+      if (btnNode && typeof btnNode.measureInWindow === 'function') {
+        btnNode.measureInWindow((x, y, w, h) => {
+          const menuHeight = 96;
+          const prefersAbove = y + h + 6 + menuHeight > windowHeight - 24;
+          const top = prefersAbove
+            ? Math.max(16, y - menuHeight - 6)
+            : y + h + 6;
+          const right = Math.max(12, windowWidth - (x + w));
+          setMenuAnchor({index: idx, top, right});
+        });
+      } else {
+        setMenuAnchor({index: idx, top: 140, right: 20});
+      }
+    },
+    [menuAnchor, windowHeight, windowWidth],
+  );
+
   const confirmExitBuilder = useCallback(() => {
-    setMenuOpenIndex(null);
+    setMenuAnchor(null);
     setExitDialogOpen(true);
   }, []);
 
@@ -103,8 +141,8 @@ export const ExamBuilderScreen: React.FC = () => {
           setImportModalOpen(false);
           return true;
         }
-        if (menuOpenIndex !== null) {
-          setMenuOpenIndex(null);
+        if (menuAnchor !== null) {
+          setMenuAnchor(null);
           return true;
         }
         confirmExitBuilder();
@@ -116,13 +154,13 @@ export const ExamBuilderScreen: React.FC = () => {
       exitDialogOpen,
       questionModalOpen,
       importModalOpen,
-      menuOpenIndex,
+      menuAnchor,
       confirmExitBuilder,
     ]),
   );
 
   const openAddModal = () => {
-    setMenuOpenIndex(null);
+    setMenuAnchor(null);
     setEditingIndex(null);
     setQuestionKind('mcq');
     setPrompt('');
@@ -141,7 +179,7 @@ export const ExamBuilderScreen: React.FC = () => {
     if (!q) {
       return;
     }
-    setMenuOpenIndex(null);
+    setMenuAnchor(null);
     setEditingIndex(idx);
     setQuestionKind(q.kind ?? 'mcq');
     setPrompt(q.text);
@@ -156,7 +194,7 @@ export const ExamBuilderScreen: React.FC = () => {
   };
 
   const confirmDeleteQuestionAt = (idx: number) => {
-    setMenuOpenIndex(null);
+    setMenuAnchor(null);
     setPendingDeleteIndex(idx);
   };
 
@@ -323,14 +361,10 @@ export const ExamBuilderScreen: React.FC = () => {
           <View style={styles.questionList}>
             {questions.map((q, qIdx) => {
               const isEssay = q.kind === 'essay';
-              const isMenuOpen = menuOpenIndex === qIdx;
               return (
                 <View
                   key={`${q.num}-${q.text.slice(0, 12)}`}
-                  style={[
-                    styles.questionCard,
-                    isMenuOpen && styles.questionCardMenuOpen,
-                  ]}>
+                  style={styles.questionCard}>
                   <View style={styles.questionHeader}>
                     <Pressable
                       onPress={() => openEditModal(qIdx)}
@@ -358,44 +392,22 @@ export const ExamBuilderScreen: React.FC = () => {
                           </Text>
                         </Pressable>
                       )}
-                      <Pressable
-                        onPress={() =>
-                          setMenuOpenIndex(prev => (prev === qIdx ? null : qIdx))
-                        }
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Options for question ${q.num}`}
-                        style={styles.moreBtn}>
-                        <Text style={styles.moreBtnGlyph}>⋮</Text>
-                      </Pressable>
+                      <View
+                        ref={node => {
+                          moreBtnRefs.current[qIdx] = node;
+                        }}
+                        collapsable={false}>
+                        <Pressable
+                          onPress={() => openQuestionMenu(qIdx)}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Options for question ${q.num}`}
+                          style={styles.moreBtn}>
+                          <Text style={styles.moreBtnGlyph}>⋮</Text>
+                        </Pressable>
+                      </View>
                     </View>
                   </View>
-
-                  {isMenuOpen ? (
-                    <View style={styles.questionActionMenu}>
-                      <Pressable
-                        onPress={() => openEditModal(qIdx)}
-                        style={({pressed}) => [
-                          styles.questionMenuItem,
-                          pressed && styles.questionMenuItemPressed,
-                        ]}>
-                        <Text style={styles.questionMenuText}>
-                          Edit question
-                        </Text>
-                      </Pressable>
-                      <View style={styles.questionMenuDivider} />
-                      <Pressable
-                        onPress={() => confirmDeleteQuestionAt(qIdx)}
-                        style={({pressed}) => [
-                          styles.questionMenuItem,
-                          pressed && styles.questionMenuItemPressed,
-                        ]}>
-                        <Text style={styles.questionMenuDeleteText}>
-                          Delete question
-                        </Text>
-                      </Pressable>
-                    </View>
-                  ) : null}
 
                   {isEssay ? (
                     <View style={styles.essayMetaBox}>
@@ -417,7 +429,7 @@ export const ExamBuilderScreen: React.FC = () => {
                           <Pressable
                             key={letter}
                             onPress={() => {
-                              setMenuOpenIndex(null);
+                              setMenuAnchor(null);
                               service.setQuestionAnswer(qIdx, letter);
                             }}
                             style={[
@@ -645,6 +657,49 @@ export const ExamBuilderScreen: React.FC = () => {
         />
       </FormModal>
 
+      {/* Floating Overlay Popover Menu for Question Actions (No Card BG Shift) */}
+      <Modal
+        visible={menuAnchor !== null}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={closeQuestionMenu}>
+        <View style={styles.menuOverlayRoot}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={closeQuestionMenu}
+            accessibilityLabel="Close question menu"
+          />
+          {menuAnchor ? (
+            <View
+              style={[
+                styles.questionActionMenu,
+                {top: menuAnchor.top, right: menuAnchor.right},
+              ]}>
+              <Pressable
+                onPress={() => openEditModal(menuAnchor.index)}
+                style={({pressed}) => [
+                  styles.questionMenuItem,
+                  pressed && styles.questionMenuItemPressed,
+                ]}>
+                <Text style={styles.questionMenuText}>Edit question</Text>
+              </Pressable>
+              <View style={styles.questionMenuDivider} />
+              <Pressable
+                onPress={() => confirmDeleteQuestionAt(menuAnchor.index)}
+                style={({pressed}) => [
+                  styles.questionMenuItem,
+                  pressed && styles.questionMenuItemPressed,
+                ]}>
+                <Text style={styles.questionMenuDeleteText}>
+                  Delete question
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
+
       <ConfirmDialog
         visible={exitDialogOpen}
         badge="Unsaved progress"
@@ -766,18 +821,15 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   questionList: {
-    paddingBottom: 64,
+    paddingBottom: 24,
   },
   questionCard: {
-    position: 'relative',
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: Colors.hairlineLight,
-    overflow: 'visible',
   },
-  questionCardMenuOpen: {
-    zIndex: 40,
-    elevation: 12,
+  menuOverlayRoot: {
+    flex: 1,
   },
   questionHeader: {
     flexDirection: 'row',
@@ -805,20 +857,17 @@ const styles = StyleSheet.create({
   },
   questionActionMenu: {
     position: 'absolute',
-    top: 44,
-    right: 0,
-    zIndex: 60,
-    elevation: 18,
     backgroundColor: Colors.surfaceWhite,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: Colors.hairlineLight,
-    minWidth: 156,
+    minWidth: 160,
     overflow: 'hidden',
     shadowColor: '#000000',
     shadowOffset: {width: 0, height: 8},
     shadowOpacity: 0.16,
     shadowRadius: 16,
+    elevation: 12,
   },
   questionMenuItem: {
     paddingHorizontal: 14,

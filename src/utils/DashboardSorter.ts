@@ -182,18 +182,34 @@ export class DashboardSorter {
     return groups;
   }
 
+  public static buildClassLookup(
+    classes: readonly ClassSectionView[],
+  ): Map<string, ClassSectionView> {
+    const map = new Map<string, ClassSectionView>();
+    for (const c of classes) {
+      const key = `${c.grade} ${c.section}`.trim().toLowerCase();
+      if (key && !map.has(key)) {
+        map.set(key, c);
+      }
+    }
+    return map;
+  }
+
   public static extractYearLevel(
     rawSection: string,
     classes: readonly ClassSectionView[] = [],
+    classLookup?: ReadonlyMap<string, ClassSectionView>,
   ): string {
     const clean = rawSection.trim();
     if (!clean) {
       return 'Unassigned';
     }
     const lower = clean.toLowerCase();
-    const matchedClass = classes.find(
-      c => `${c.grade} ${c.section}`.trim().toLowerCase() === lower,
-    );
+    const matchedClass = classLookup
+      ? classLookup.get(lower)
+      : classes.find(
+          c => `${c.grade} ${c.section}`.trim().toLowerCase() === lower,
+        );
     if (matchedClass?.grade?.trim()) {
       return matchedClass.grade.trim();
     }
@@ -210,19 +226,26 @@ export class DashboardSorter {
   public static extractSectionName(
     rawSection: string,
     classes: readonly ClassSectionView[] = [],
+    classLookup?: ReadonlyMap<string, ClassSectionView>,
   ): string {
     const clean = rawSection.trim();
     if (!clean) {
       return 'General';
     }
     const lower = clean.toLowerCase();
-    const matchedClass = classes.find(
-      c => `${c.grade} ${c.section}`.trim().toLowerCase() === lower,
-    );
+    const matchedClass = classLookup
+      ? classLookup.get(lower)
+      : classes.find(
+          c => `${c.grade} ${c.section}`.trim().toLowerCase() === lower,
+        );
     if (matchedClass?.section?.trim()) {
       return matchedClass.section.trim();
     }
-    const yearLevel = DashboardSorter.extractYearLevel(clean, classes);
+    const yearLevel = DashboardSorter.extractYearLevel(
+      clean,
+      classes,
+      classLookup,
+    );
     if (clean.toLowerCase().startsWith(yearLevel.toLowerCase())) {
       const rest = clean.slice(yearLevel.length).replace(/^[\s\-·:]+/, '').trim();
       if (rest) {
@@ -237,7 +260,9 @@ export class DashboardSorter {
     exams: readonly ExamCardItem[],
     students: readonly StudentRecordView[],
   ): string[] {
+    const classLookup = DashboardSorter.buildClassLookup(classes);
     const seen = new Map<string, string>();
+    const sectionYearCache = new Map<string, string>();
     const add = (raw: string) => {
       const clean = raw.trim();
       if (!clean) {
@@ -248,75 +273,162 @@ export class DashboardSorter {
         seen.set(key, clean);
       }
     };
+    const resolveYear = (sectionRaw: string) => {
+      const key = sectionRaw.trim().toLowerCase();
+      const cached = sectionYearCache.get(key);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const resolved = DashboardSorter.extractYearLevel(
+        sectionRaw,
+        classes,
+        classLookup,
+      );
+      sectionYearCache.set(key, resolved);
+      return resolved;
+    };
     classes.forEach(c => add(c.grade));
-    exams.forEach(e => add(DashboardSorter.extractYearLevel(e.section, classes)));
-    students.forEach(s =>
-      add(DashboardSorter.extractYearLevel(s.section, classes)),
-    );
+    exams.forEach(e => add(resolveYear(e.section)));
+    students.forEach(s => add(resolveYear(s.section)));
     return Array.from(seen.values()).sort(DashboardSorter.compareNatural);
   }
 
   public static summarizeBySection(
     students: readonly StudentRecordView[],
     classes: readonly ClassSectionView[],
-    exams: readonly ExamCardItem[],
+    _exams: readonly ExamCardItem[],
   ): SectionPassingSummary[] {
-    const sections = DashboardSorter.sortSections(classes, exams, students);
-    return sections
-      .map(section => {
-        const key = section.toLowerCase();
-        const inSection = students.filter(
-          s => s.section.trim().toLowerCase() === key,
-        );
-        const summary = ScoreCalculator.summarizeClass(
-          inSection.map(s => ({
-            earnedPoints: s.score + (s.manualScore ?? 0),
-            maxPoints: s.total + (s.manualMax ?? 0),
-          })),
-        );
-        return {
-          section,
-          yearLevel: DashboardSorter.extractYearLevel(section, classes),
-          sectionName: DashboardSorter.extractSectionName(section, classes),
-          passingRate: summary.passingRate,
-          passedCount: summary.passedCount,
-          totalStudents: summary.totalStudents,
+    const classLookup = DashboardSorter.buildClassLookup(classes);
+    const buckets = new Map<
+      string,
+      {
+        section: string;
+        passedCount: number;
+        totalStudents: number;
+      }
+    >();
+
+    for (const s of students) {
+      const cleanSection = s.section.trim() || 'Unassigned';
+      const key = cleanSection.toLowerCase();
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        const matched = classLookup.get(key);
+        bucket = {
+          section: matched ? `${matched.grade} ${matched.section}`.trim() : cleanSection,
+          passedCount: 0,
+          totalStudents: 0,
         };
-      })
-      .filter(row => row.totalStudents > 0);
+        buckets.set(key, bucket);
+      }
+      bucket.totalStudents += 1;
+      if (
+        ScoreCalculator.isPassing(
+          s.score + (s.manualScore ?? 0),
+          s.total + (s.manualMax ?? 0),
+        )
+      ) {
+        bucket.passedCount += 1;
+      }
+    }
+
+    const rows: SectionPassingSummary[] = [];
+    for (const bucket of buckets.values()) {
+      rows.push({
+        section: bucket.section,
+        yearLevel: DashboardSorter.extractYearLevel(
+          bucket.section,
+          classes,
+          classLookup,
+        ),
+        sectionName: DashboardSorter.extractSectionName(
+          bucket.section,
+          classes,
+          classLookup,
+        ),
+        passingRate:
+          bucket.totalStudents > 0
+            ? Math.round((bucket.passedCount / bucket.totalStudents) * 100)
+            : 0,
+        passedCount: bucket.passedCount,
+        totalStudents: bucket.totalStudents,
+      });
+    }
+
+    return rows.sort((a, b) =>
+      DashboardSorter.compareNatural(a.section, b.section),
+    );
   }
 
   public static summarizeByYear(
     students: readonly StudentRecordView[],
     classes: readonly ClassSectionView[],
-    exams: readonly ExamCardItem[],
+    _exams: readonly ExamCardItem[],
   ): YearPassingSummary[] {
-    const years = DashboardSorter.sortYearLevels(classes, exams, students);
-    return years
-      .map(yearLevel => {
-        const key = yearLevel.toLowerCase();
-        const inYear = students.filter(
-          s =>
-            DashboardSorter.extractYearLevel(s.section, classes).toLowerCase() ===
-            key,
+    const classLookup = DashboardSorter.buildClassLookup(classes);
+    const sectionYearCache = new Map<string, string>();
+    const buckets = new Map<
+      string,
+      {
+        yearLevel: string;
+        sections: Set<string>;
+        passedCount: number;
+        totalStudents: number;
+      }
+    >();
+
+    for (const s of students) {
+      const secKey = s.section.trim().toLowerCase();
+      let yearLevel = sectionYearCache.get(secKey);
+      if (yearLevel === undefined) {
+        yearLevel = DashboardSorter.extractYearLevel(
+          s.section,
+          classes,
+          classLookup,
         );
-        const uniqueSections = new Set(
-          inYear.map(s => s.section.trim().toLowerCase()),
-        );
-        const summary = ScoreCalculator.summarizeClass(
-          inYear.map(s => ({
-            earnedPoints: s.score + (s.manualScore ?? 0),
-            maxPoints: s.total + (s.manualMax ?? 0),
-          })),
-        );
-        return {
+        sectionYearCache.set(secKey, yearLevel);
+      }
+      const yearKey = yearLevel.toLowerCase();
+      let bucket = buckets.get(yearKey);
+      if (!bucket) {
+        bucket = {
           yearLevel,
-          sectionCount: uniqueSections.size,
-          passingRate: summary.passingRate,
-          passedCount: summary.passedCount,
-          totalStudents: summary.totalStudents,
+          sections: new Set<string>(),
+          passedCount: 0,
+          totalStudents: 0,
         };
-      })
-      .filter(row => row.totalStudents > 0);
+        buckets.set(yearKey, bucket);
+      }
+      if (secKey) {
+        bucket.sections.add(secKey);
+      }
+      bucket.totalStudents += 1;
+      if (
+        ScoreCalculator.isPassing(
+          s.score + (s.manualScore ?? 0),
+          s.total + (s.manualMax ?? 0),
+        )
+      ) {
+        bucket.passedCount += 1;
+      }
+    }
+
+    const rows: YearPassingSummary[] = [];
+    for (const bucket of buckets.values()) {
+      rows.push({
+        yearLevel: bucket.yearLevel,
+        sectionCount: bucket.sections.size,
+        passingRate:
+          bucket.totalStudents > 0
+            ? Math.round((bucket.passedCount / bucket.totalStudents) * 100)
+            : 0,
+        passedCount: bucket.passedCount,
+        totalStudents: bucket.totalStudents,
+      });
+    }
+
+    return rows.sort((a, b) =>
+      DashboardSorter.compareNatural(a.yearLevel, b.yearLevel),
+    );
   }
 }

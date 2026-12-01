@@ -179,8 +179,13 @@ export const RegistrationScreen: React.FC = () => {
           return;
         }
       }
-      showToast('Invalid backup file');
-    } catch {
+      showToast('Invalid backup file (.db or .json only)');
+    } catch (err: unknown) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as {message?: unknown}).message ?? '').trim()
+          : '';
+      showToast(msg || 'Unsupported backup file (.db or .json only)');
       setRestoreModalOpen(true);
     }
   };

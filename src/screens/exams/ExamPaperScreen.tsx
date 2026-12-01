@@ -129,6 +129,7 @@ export const ExamPaperScreen: React.FC = () => {
 
     try {
       const pdf = await pdfEngine.generateSingleSheetPdf({
+        schoolName: teacher.school,
         subject: selectedExam.subject,
         term: selectedExam.term,
         date: selectedExam.date,
@@ -136,6 +137,7 @@ export const ExamPaperScreen: React.FC = () => {
         studentId: selectedGeneratorStudent.id,
         section: selectedGeneratorStudent.section,
         itemCount: exactItemCount,
+        pointsPerItem,
         paperSize,
         qrPayload: qrString,
         exportMode,
@@ -334,20 +336,27 @@ export const ExamPaperScreen: React.FC = () => {
 
             <View style={styles.paperHeaderRow}>
               <View style={styles.paperHeaderInfo}>
+                {teacher.school ? (
+                  <Text style={styles.paperSchoolLine} numberOfLines={2}>
+                    {teacher.school}
+                  </Text>
+                ) : null}
                 <Text style={styles.examTitle} numberOfLines={2}>
                   {selectedExam.subject} · {selectedExam.term}
                 </Text>
-                <Text style={styles.studentName} numberOfLines={1}>
+                <Text style={styles.studentName} numberOfLines={2}>
                   {selectedGeneratorStudent.name}
                 </Text>
                 <Text style={styles.metaLine} numberOfLines={1}>
                   ID: {selectedGeneratorStudent.id}
                 </Text>
-                <Text style={styles.metaLine} numberOfLines={1}>
+                <Text style={styles.metaLine} numberOfLines={2}>
                   {selectedGeneratorStudent.section} · {formattedExamDate}
                 </Text>
               </View>
-              <QrMatrixSvg seed={qrString} size={paperVisual.qrSize} />
+              <View style={styles.qrSlot}>
+                <QrMatrixSvg seed={qrString} size={paperVisual.qrSize} />
+              </View>
             </View>
 
             <View style={styles.instructionsRow}>
@@ -452,11 +461,21 @@ export const ExamPaperScreen: React.FC = () => {
                         </View>
                       ) : (
                         <View style={styles.qChoicesGrid}>
-                          {BUBBLE_CHOICES.map((letter, idx) => (
-                            <Text key={letter} style={styles.qChoiceText}>
-                              {letter}. {q.choices[idx]}
-                            </Text>
-                          ))}
+                          {(() => {
+                            const hasLongChoice = q.choices.some(
+                              c => (c ?? '').trim().length > 22,
+                            );
+                            return BUBBLE_CHOICES.map((letter, idx) => (
+                              <Text
+                                key={letter}
+                                style={[
+                                  styles.qChoiceText,
+                                  hasLongChoice && styles.qChoiceTextFull,
+                                ]}>
+                                {letter}. {q.choices[idx]}
+                              </Text>
+                            ));
+                          })()}
                         </View>
                       )}
                     </View>
@@ -666,32 +685,49 @@ const styles = StyleSheet.create({
   },
   paperHeaderInfo: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
+  qrSlot: {
+    flexShrink: 0,
+  },
+  paperSchoolLine: {
+    fontSize: 8.5,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+    textTransform: 'uppercase',
+    color: Colors.inkMuted,
+  },
   examTitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
     color: Colors.inkPrimary,
+    lineHeight: 16,
   },
   studentName: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '600',
     color: Colors.inkPrimary,
-    marginTop: 2,
+    marginTop: 1,
+    lineHeight: 15,
   },
   metaLine: {
     fontSize: 9,
     color: Colors.inkMuted,
+    lineHeight: 13,
   },
   instructionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E2DC',
   },
   instructionText: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 9,
     color: Colors.inkMuted,
   },
@@ -761,40 +797,49 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: '#E2E2DC',
   },
   footerHint: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 8,
     color: Colors.inkMuted,
+    textAlign: 'center',
   },
   qSheetHeader: {
     borderBottomWidth: 1,
     borderBottomColor: '#E2E2DC',
     paddingBottom: 10,
     marginBottom: 12,
-    gap: 2,
+    gap: 3,
   },
   qSchool: {
     fontSize: 9,
-    fontWeight: '600',
+    fontWeight: '700',
     letterSpacing: 0.4,
     textTransform: 'uppercase',
     color: Colors.inkMuted,
+    lineHeight: 13,
   },
   qExamTitle: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '700',
     color: Colors.inkPrimary,
+    lineHeight: 19,
   },
   qMetaLine: {
     fontSize: 10,
     color: Colors.inkMuted,
+    lineHeight: 14,
   },
   qNameStrip: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: 8,
     marginTop: 10,
     paddingTop: 8,
     borderTopWidth: 1,
@@ -826,13 +871,19 @@ const styles = StyleSheet.create({
   qChoicesGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    rowGap: 4,
+    rowGap: 5,
     paddingLeft: 10,
   },
   qChoiceText: {
     width: '50%',
+    paddingRight: 8,
     fontSize: 10,
+    lineHeight: 14,
     color: Colors.inkSecondary,
+  },
+  qChoiceTextFull: {
+    width: '100%',
+    paddingRight: 0,
   },
   essayLinesWrap: {
     paddingLeft: 10,

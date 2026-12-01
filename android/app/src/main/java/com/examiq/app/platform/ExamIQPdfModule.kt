@@ -58,9 +58,104 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
     }
   }
 
+  private fun fitSingleLine(text: String, paint: Paint, maxWidth: Float): String {
+    val clean = text.replace(Regex("\\s+"), " ").trim()
+    if (clean.isEmpty() || paint.measureText(clean) <= maxWidth) return clean
+    val ellipsis = "…"
+    val ellipsisW = paint.measureText(ellipsis)
+    if (ellipsisW >= maxWidth) return ellipsis
+    var low = 0
+    var high = clean.length
+    while (low < high) {
+      val mid = (low + high + 1) / 2
+      if (paint.measureText(clean, 0, mid) + ellipsisW <= maxWidth) {
+        low = mid
+      } else {
+        high = mid - 1
+      }
+    }
+    return clean.substring(0, low).trimEnd() + ellipsis
+  }
+
+  private fun wrapText(
+    text: String,
+    paint: Paint,
+    maxWidth: Float,
+    maxLines: Int = Int.MAX_VALUE
+  ): List<String> {
+    if (maxWidth <= 8f) return listOf(text)
+    val lines = mutableListOf<String>()
+    val paragraphs = text.replace("\r\n", "\n").split("\n")
+    for (paragraph in paragraphs) {
+      val trimmedPara = paragraph.trim()
+      if (trimmedPara.isEmpty()) {
+        if (lines.isNotEmpty() && lines.size < maxLines) lines.add("")
+        continue
+      }
+      val words = trimmedPara.split(Regex("\\s+"))
+      var current = StringBuilder()
+
+      fun flushCurrent() {
+        if (current.isNotEmpty()) {
+          lines.add(current.toString())
+          current = StringBuilder()
+        }
+      }
+
+      for (word in words) {
+        if (lines.size >= maxLines) break
+        val candidate = if (current.isEmpty()) word else "${current} $word"
+        if (paint.measureText(candidate) <= maxWidth) {
+          current.setLength(0)
+          current.append(candidate)
+        } else {
+          if (current.isNotEmpty()) {
+            flushCurrent()
+            if (lines.size >= maxLines) break
+          }
+          if (paint.measureText(word) <= maxWidth) {
+            current.append(word)
+          } else {
+            // Hard-break ultra-long token (URL, formula, unbroken identifier)
+            var idx = 0
+            while (idx < word.length && lines.size < maxLines) {
+              val count = paint.breakText(word, idx, word.length, true, maxWidth, null)
+                .coerceAtLeast(1)
+              val chunk = word.substring(idx, (idx + count).coerceAtMost(word.length))
+              idx += count
+              if (idx < word.length) {
+                lines.add(chunk)
+              } else {
+                current.append(chunk)
+              }
+            }
+          }
+        }
+      }
+      if (current.isNotEmpty()) {
+        if (lines.size < maxLines) {
+          lines.add(current.toString())
+        } else if (lines.isNotEmpty()) {
+          val lastIdx = lines.lastIndex
+          lines[lastIdx] = fitSingleLine("${lines[lastIdx]} ${current}", paint, maxWidth)
+        }
+      }
+      if (lines.size >= maxLines) break
+    }
+
+    if (lines.isEmpty()) return listOf("")
+    if (lines.size > maxLines) {
+      val trimmed = lines.take(maxLines).toMutableList()
+      trimmed[trimmed.lastIndex] = fitSingleLine(trimmed.last(), paint, maxWidth)
+      return trimmed
+    }
+    return lines
+  }
+
   private fun drawOmrPage(
     canvas: Canvas,
     spec: PaperSpec,
+    schoolName: String,
     examSubject: String,
     examTerm: String,
     examDate: String,
@@ -81,10 +176,6 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
       color = Color.parseColor("#111111")
       style = Paint.Style.STROKE
       strokeWidth = 1.2f
-    }
-    val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.parseColor("#F7F7F4")
-      style = Paint.Style.FILL
     }
     val mutedLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#D4D4CE")
@@ -122,32 +213,62 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
       boldText
     )
 
-    // 2. Side-by-Side Header: Left Exam & Student Details + Right Square QR Card (QR centered inside card)
+    // 2. Side-by-Side Header: Left Exam & Student Details (wrapped strictly inside leftMaxWidth) + Right QR Card
     val cardSize = OmrGeometry.QR_CARD_SIZE_PT
     val cardRight = w - OmrGeometry.QR_CARD_RIGHT_INSET_PT
     val cardLeft = cardRight - cardSize
     val cardTop = OmrGeometry.HEADER_TOP_PT
     val cardBottom = cardTop + cardSize
+    val leftX = 64f
+    val leftMaxWidth = (cardLeft - leftX - 14f).coerceAtLeast(160f)
 
     boldText.textAlign = Paint.Align.LEFT
     regularText.textAlign = Paint.Align.LEFT
 
+    var headerY = cardTop + 13f
+    val cleanSchool = schoolName.trim()
+    if (cleanSchool.isNotBlank()) {
+      boldText.color = Color.parseColor("#6E6E68")
+      boldText.textSize = if (cleanSchool.length > 42) 7.5f else 8.2f
+      val schoolLines = wrapText(cleanSchool.uppercase(), boldText, leftMaxWidth, maxLines = 2)
+      for (line in schoolLines) {
+        canvas.drawText(line, leftX, headerY, boldText)
+        headerY += 10.5f
+      }
+      headerY += 3f
+    } else {
+      headerY = cardTop + 22f
+    }
+
+    val titleRaw = "$examSubject · $examTerm"
     boldText.color = Color.parseColor("#111111")
-    boldText.textSize = 16f
-    canvas.drawText("$examSubject · $examTerm", 64f, cardTop + 26f, boldText)
+    boldText.textSize = when {
+      titleRaw.length > 46 -> 11.5f
+      titleRaw.length > 32 -> 13.5f
+      else -> 15f
+    }
+    val titleLines = wrapText(titleRaw, boldText, leftMaxWidth, maxLines = 2)
+    for (line in titleLines) {
+      canvas.drawText(line, leftX, headerY, boldText)
+      headerY += boldText.textSize + 2.5f
+    }
 
-    boldText.textSize = 12.5f
-    canvas.drawText(studentName, 64f, cardTop + 48f, boldText)
+    headerY += 2f
+    boldText.textSize = if (studentName.length > 34) 10.5f else 12f
+    canvas.drawText(fitSingleLine(studentName, boldText, leftMaxWidth), leftX, headerY, boldText)
+    headerY += 14.5f
 
-    regularText.textSize = 9.5f
+    regularText.textSize = 9f
     val resolvedDate = if (Regex("\\b20\\d{2}\\b").containsMatchIn(examDate)) {
       examDate
     } else {
       "$examDate, ${java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)}"
     }
-    canvas.drawText("Student ID: $studentId", 64f, cardTop + 68f, regularText)
-    canvas.drawText("$section  ·  $resolvedDate", 64f, cardTop + 84f, regularText)
-    canvas.drawText("$itemCount multiple-choice items  ·  ${spec.code}", 64f, cardTop + 98f, regularText)
+    val metaLine1 = "ID: $studentId  ·  $section"
+    canvas.drawText(fitSingleLine(metaLine1, regularText, leftMaxWidth), leftX, headerY, regularText)
+    headerY += 12.5f
+    val metaLine2 = "$resolvedDate  ·  $itemCount items  ·  ${spec.code}"
+    canvas.drawText(fitSingleLine(metaLine2, regularText, leftMaxWidth), leftX, headerY, regularText)
 
     // Right-side clean white QR frame with QR matrix strictly centered horizontally & vertically inside
     val cardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
@@ -254,35 +375,51 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
     doc: PdfDocument,
     spec: PaperSpec,
     startPageNumber: Int,
+    schoolName: String,
     examSubject: String,
     examTerm: String,
     section: String,
     examDate: String,
+    pointsPerItem: Int,
     questions: JSONArray
   ): Int {
     if (questions.length() == 0) return startPageNumber
 
+    val marginX = 48f
+    val contentWidth = spec.widthPt - (marginX * 2f)
+    val bottomLimit = spec.heightPt - 58f
+
     var pageNum = startPageNumber
+    val schoolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.parseColor("#6E6E68")
+      textSize = if (schoolName.length > 52) 9f else 10f
+      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
     val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#111111")
-      textSize = 17f
+      textSize = if ("$examSubject · $examTerm".length > 42) 14.5f else 16.5f
       typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
     val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#6E6E68")
-      textSize = 10f
+      textSize = 9.8f
     }
     val qPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#111111")
-      textSize = 11f
+      textSize = 10.8f
       typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
     val choicePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#333330")
-      textSize = 10.5f
+      textSize = 10.2f
+    }
+    val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.parseColor("#8E8E88")
+      textSize = 8.5f
+      textAlign = Paint.Align.CENTER
     }
     val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.parseColor("#E4E4DE")
+      color = Color.parseColor("#D6D6D0")
       strokeWidth = 0.8f
     }
 
@@ -292,93 +429,202 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
     var canvas = page.canvas
     canvas.drawColor(Color.WHITE)
 
+    fun drawPageFooter(c: Canvas, currentPage: Int) {
+      c.drawText(
+        fitSingleLine(
+          "${examSubject} · ${examTerm} — Page $currentPage",
+          footerPaint,
+          contentWidth
+        ),
+        spec.widthPt / 2f,
+        spec.heightPt - 28f,
+        footerPaint
+      )
+    }
+
+    fun startNextPage(): Float {
+      drawPageFooter(canvas, pageNum)
+      doc.finishPage(page)
+      pageNum++
+      page = doc.startPage(
+        PdfDocument.PageInfo.Builder(spec.widthPt.toInt(), spec.heightPt.toInt(), pageNum).create()
+      )
+      canvas = page.canvas
+      canvas.drawColor(Color.WHITE)
+      val runningHeader = if (schoolName.isNotBlank()) {
+        "$schoolName · $examSubject ($examTerm)"
+      } else {
+        "$examSubject · $examTerm — Question Sheet"
+      }
+      canvas.drawText(fitSingleLine(runningHeader, subPaint, contentWidth), marginX, 38f, subPaint)
+      canvas.drawLine(marginX, 46f, spec.widthPt - marginX, 46f, linePaint)
+      return 66f
+    }
+
     val resolvedQDate = if (Regex("\\b20\\d{2}\\b").containsMatchIn(examDate)) {
       examDate
     } else {
       "$examDate, ${java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)}"
     }
-    canvas.drawText("$examSubject · $examTerm — Question Sheet", 48f, 56f, titlePaint)
-    canvas.drawText("$section   ·   $resolvedQDate   ·   ${spec.label}", 48f, 74f, subPaint)
-    canvas.drawText("Name: ____________________________________    Score: ______ / ${questions.length()}", 48f, 94f, choicePaint)
-    canvas.drawLine(48f, 104f, spec.widthPt - 48f, 104f, linePaint)
 
-    var y = 128f
+    // Compute accurate total points (MCQ * pointsPerItem + Essay points)
+    var totalPoints = 0
+    val safePtsPerItem = pointsPerItem.coerceAtLeast(1)
+    for (i in 0 until questions.length()) {
+      val qObj = questions.getJSONObject(i)
+      totalPoints += if (qObj.optString("kind", "mcq") == "essay") {
+        qObj.optInt("maxPoints", 10).coerceAtLeast(1)
+      } else {
+        safePtsPerItem
+      }
+    }
+
+    // Responsive wrapped page-1 header (school name + exam title + metadata + name/score strip)
+    var y = 48f
+    if (schoolName.isNotBlank()) {
+      val schoolLines = wrapText(schoolName.trim().uppercase(), schoolPaint, contentWidth, maxLines = 3)
+      for (line in schoolLines) {
+        canvas.drawText(line, marginX, y, schoolPaint)
+        y += 13.5f
+      }
+      y += 4f
+    }
+
+    val titleLines = wrapText("$examSubject · $examTerm — Question Sheet", titlePaint, contentWidth, maxLines = 3)
+    for (line in titleLines) {
+      canvas.drawText(line, marginX, y, titlePaint)
+      y += titlePaint.textSize + 4f
+    }
+
+    val metaLines = wrapText("$section   ·   $resolvedQDate   ·   ${spec.label}", subPaint, contentWidth, maxLines = 2)
+    for (line in metaLines) {
+      canvas.drawText(line, marginX, y, subPaint)
+      y += 14f
+    }
+
+    y += 6f
+    val scoreText = "Score: ______ / $totalPoints"
+    val scoreWidth = choicePaint.measureText(scoreText)
+    canvas.drawText("Name: ____________________________________", marginX, y, choicePaint)
+    canvas.drawText(scoreText, spec.widthPt - marginX - scoreWidth, y, choicePaint)
+    y += 10f
+    canvas.drawLine(marginX, y, spec.widthPt - marginX, y, linePaint)
+    y += 22f
+
     val letters = arrayOf("A", "B", "C", "D")
+    val qLineHeight = 14.5f
+    val choiceLineHeight = 14f
+    val choiceIndent = 14f
+    val fullChoiceWidth = contentWidth - choiceIndent
+    val colGap = 20f
+    val halfChoiceWidth = (fullChoiceWidth - colGap) / 2f
 
     for (i in 0 until questions.length()) {
-      if (y > spec.heightPt - 96f) {
-        doc.finishPage(page)
-        pageNum++
-        page = doc.startPage(
-          PdfDocument.PageInfo.Builder(spec.widthPt.toInt(), spec.heightPt.toInt(), pageNum).create()
-        )
-        canvas = page.canvas
-        canvas.drawColor(Color.WHITE)
-        y = 58f
-      }
-
       val q = questions.getJSONObject(i)
       val kind = q.optString("kind", "mcq")
+      val qNum = q.optInt("num", i + 1)
+
       if (kind == "essay") {
-        if (y > spec.heightPt - 135f) {
-          doc.finishPage(page)
-          pageNum++
-          page = doc.startPage(
-            PdfDocument.PageInfo.Builder(spec.widthPt.toInt(), spec.heightPt.toInt(), pageNum).create()
-          )
-          canvas = page.canvas
-          canvas.drawColor(Color.WHITE)
-          y = 58f
-        }
         val pts = q.optInt("maxPoints", 10)
-        canvas.drawText(
-          "${q.optInt("num", i + 1)}. [Essay · $pts pts · Manual] ${q.optString("text")}",
-          48f,
-          y,
-          qPaint
-        )
-        y += 16f
-        val rubric = q.optString("rubric", "")
-        if (rubric.isNotBlank()) {
-          canvas.drawText("Criteria: $rubric", 60f, y, subPaint)
-          y += 14f
+        val stemLines = wrapText("$qNum. [Essay · $pts pts · Manual] ${q.optString("text")}", qPaint, contentWidth)
+        val rubric = q.optString("rubric", "").trim()
+        val rubricLines = if (rubric.isNotBlank()) {
+          wrapText("Criteria: $rubric", subPaint, contentWidth - 12f)
+        } else {
+          emptyList()
+        }
+        val estimatedHeight =
+          stemLines.size * qLineHeight +
+            (if (rubricLines.isNotEmpty()) rubricLines.size * 13f + 4f else 0f) +
+            (4 * 18f) + 20f
+
+        if (y + minOf(estimatedHeight, 130f) > bottomLimit) {
+          y = startNextPage()
+        }
+
+        for (line in stemLines) {
+          if (y > bottomLimit) y = startNextPage()
+          canvas.drawText(line, marginX, y, qPaint)
+          y += qLineHeight
+        }
+        if (rubricLines.isNotEmpty()) {
+          y += 2f
+          for (line in rubricLines) {
+            if (y > bottomLimit) y = startNextPage()
+            canvas.drawText(line, marginX + 12f, y, subPaint)
+            y += 13f
+          }
         }
         for (lineIdx in 0..3) {
+          if (y + 18f > bottomLimit) y = startNextPage()
           y += 18f
-          canvas.drawLine(58f, y, spec.widthPt - 48f, y, linePaint)
+          canvas.drawLine(marginX + 10f, y, spec.widthPt - marginX, y, linePaint)
         }
         y += 18f
         continue
       }
 
-      canvas.drawText("${q.optInt("num", i + 1)}. ${q.optString("text")}", 48f, y, qPaint)
-      y += 18f
-
+      // Multiple-choice item with full word-wrapping & adaptive 1-col / 2-col choices
+      val stemLines = wrapText("$qNum. ${q.optString("text")}", qPaint, contentWidth)
       val choices = q.optJSONArray("choices")
-      if (choices != null) {
-        val leftX = 62f
-        val rightX = spec.widthPt / 2f + 10f
-        if (choices.length() >= 2) {
-          canvas.drawText("${letters[0]}. ${choices.optString(0)}", leftX, y, choicePaint)
-          canvas.drawText("${letters[1]}. ${choices.optString(1)}", rightX, y, choicePaint)
-          y += 16f
-        }
-        if (choices.length() >= 4) {
-          canvas.drawText("${letters[2]}. ${choices.optString(2)}", leftX, y, choicePaint)
-          canvas.drawText("${letters[3]}. ${choices.optString(3)}", rightX, y, choicePaint)
-          y += 20f
-        }
+      val choiceStrings = (0 until minOf(4, choices?.length() ?: 0)).map { idx ->
+        "${letters[idx]}. ${choices?.optString(idx, "") ?: ""}"
+      }
+      val useTwoColumns = choiceStrings.size == 4 &&
+        choiceStrings.all { choicePaint.measureText(it) <= halfChoiceWidth }
+
+      val estimatedChoiceHeight = if (useTwoColumns) {
+        2 * choiceLineHeight + 6f
       } else {
-        y += 12f
+        choiceStrings.sumOf { wrapText(it, choicePaint, fullChoiceWidth).size } * choiceLineHeight + 6f
+      }
+      val totalBlockHeight = stemLines.size * qLineHeight + 4f + estimatedChoiceHeight + 10f
+
+      // Keep short/medium questions together on one page; paginate line-by-line for giant questions
+      if (totalBlockHeight < (bottomLimit - 80f) && y + totalBlockHeight > bottomLimit) {
+        y = startNextPage()
+      }
+
+      for (line in stemLines) {
+        if (y > bottomLimit) y = startNextPage()
+        canvas.drawText(line, marginX, y, qPaint)
+        y += qLineHeight
+      }
+      y += 3f
+
+      if (useTwoColumns) {
+        val leftColX = marginX + choiceIndent
+        val rightColX = leftColX + halfChoiceWidth + colGap
+        if (y + choiceLineHeight > bottomLimit) y = startNextPage()
+        canvas.drawText(choiceStrings[0], leftColX, y, choicePaint)
+        canvas.drawText(choiceStrings[1], rightColX, y, choicePaint)
+        y += choiceLineHeight
+
+        if (y + choiceLineHeight > bottomLimit) y = startNextPage()
+        canvas.drawText(choiceStrings[2], leftColX, y, choicePaint)
+        canvas.drawText(choiceStrings[3], rightColX, y, choicePaint)
+        y += choiceLineHeight + 10f
+      } else {
+        for (choiceStr in choiceStrings) {
+          val cLines = wrapText(choiceStr, choicePaint, fullChoiceWidth)
+          for (cLine in cLines) {
+            if (y > bottomLimit) y = startNextPage()
+            canvas.drawText(cLine, marginX + choiceIndent, y, choicePaint)
+            y += choiceLineHeight
+          }
+        }
+        y += 10f
       }
     }
 
+    drawPageFooter(canvas, pageNum)
     doc.finishPage(page)
     return pageNum + 1
   }
 
   @ReactMethod
   fun generateAnswerSheetPdf(sheetJson: String, promise: Promise) {
+    val doc = PdfDocument()
     try {
       val obj = JSONObject(sheetJson)
       val spec = PaperSpec.fromCode(obj.optString("paperSize", "A4"))
@@ -386,9 +632,10 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
         "exportMode",
         if (obj.optBoolean("includeQuestionnaire", false)) "full-exam" else "sheet-only"
       )
+      val schoolName = obj.optString("schoolName", "")
+      val pointsPerItem = obj.optInt("pointsPerItem", 1).coerceAtLeast(1)
       val questions = obj.optJSONArray("questions")
 
-      val doc = PdfDocument()
       var nextPageNum = 1
 
       val drawQuestions = exportMode == "questions-only" || exportMode == "full-exam"
@@ -399,10 +646,12 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
           doc = doc,
           spec = spec,
           startPageNumber = nextPageNum,
+          schoolName = schoolName,
           examSubject = obj.optString("subject", "Exam"),
           examTerm = obj.optString("term", "Quiz"),
           section = obj.optString("section", "Grade 10"),
           examDate = obj.optString("date", "Nov 27"),
+          pointsPerItem = pointsPerItem,
           questions = questions
         )
       }
@@ -417,6 +666,7 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
         drawOmrPage(
           canvas = page.canvas,
           spec = spec,
+          schoolName = schoolName,
           examSubject = obj.optString("subject", "Exam"),
           examTerm = obj.optString("term", "Quiz"),
           examDate = obj.optString("date", "Nov 27"),
@@ -442,7 +692,6 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
       }.replace(Regex("[^A-Za-z0-9._-]"), "_")
       val outFile = File(exportsDir(), safeName)
       FileOutputStream(outFile).use { doc.writeTo(it) }
-      doc.close()
 
       val inDownloads = mirrorToDownloads(outFile, "application/pdf")
       val result = Arguments.createMap().apply {
@@ -454,16 +703,18 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
       promise.resolve(result)
     } catch (e: Exception) {
       promise.reject("PDF_SINGLE_ERROR", e.message, e)
+    } finally {
+      doc.close()
     }
   }
 
   @ReactMethod
   fun generateBatchAnswerSheetsPdf(batchJson: String, promise: Promise) {
+    val doc = PdfDocument()
     try {
       val root = JSONObject(batchJson)
       val spec = PaperSpec.fromCode(root.optString("paperSize", "A4"))
       val sheets = root.getJSONArray("sheets")
-      val doc = PdfDocument()
 
       for (i in 0 until sheets.length()) {
         val obj = sheets.getJSONObject(i)
@@ -476,6 +727,7 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
         drawOmrPage(
           canvas = page.canvas,
           spec = spec,
+          schoolName = obj.optString("schoolName", root.optString("schoolName", "")),
           examSubject = obj.optString("subject", "Exam"),
           examTerm = obj.optString("term", "Quiz"),
           examDate = obj.optString("date", "Nov 27"),
@@ -493,7 +745,6 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
         .replace(Regex("[^A-Za-z0-9._-]"), "_")
       val outFile = File(exportsDir(), safeName)
       FileOutputStream(outFile).use { doc.writeTo(it) }
-      doc.close()
 
       val inDownloads = mirrorToDownloads(outFile, "application/pdf")
       val result = Arguments.createMap().apply {
@@ -506,6 +757,8 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
       promise.resolve(result)
     } catch (e: Exception) {
       promise.reject("PDF_BATCH_ERROR", e.message, e)
+    } finally {
+      doc.close()
     }
   }
 
@@ -563,24 +816,40 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
         return lineY + 20f
       }
 
-      canvas.drawText("ExamIQ · Passing Rate Summary", 44f, 64f, titlePaint)
-      canvas.drawText(
+      canvas.drawText("ExamIQ · Passing Rate Summary", 44f, 60f, titlePaint)
+      val reportHeaderLines = wrapText(
         "${root.optString("examTitle")}  ·  ${root.optString("schoolName")}  ·  Teacher: ${root.optString("teacherName")}",
-        44f,
-        84f,
-        subPaint
+        subPaint,
+        507f,
+        maxLines = 3
+      )
+      var headerBottomY = 78f
+      for (line in reportHeaderLines) {
+        canvas.drawText(line, 44f, headerBottomY, subPaint)
+        headerBottomY += 15f
+      }
+
+      val kpiTop = headerBottomY + 8f
+      val kpiBottom = kpiTop + 66f
+      canvas.drawRoundRect(RectF(44f, kpiTop, 290f, kpiBottom), 14f, 14f, kpiBg)
+      canvas.drawRoundRect(RectF(306f, kpiTop, 551f, kpiBottom), 14f, 14f, kpiBg)
+
+      canvas.drawText("Passing Rate (>= 75%)", 60f, kpiTop + 22f, subPaint)
+      canvas.drawText(
+        fitSingleLine(
+          "${root.optInt("passingRate")}% (${root.optInt("passedCount")}/${root.optInt("totalStudents")})",
+          titlePaint,
+          214f
+        ),
+        60f,
+        kpiTop + 50f,
+        titlePaint
       )
 
-      canvas.drawRoundRect(RectF(44f, 106f, 290f, 172f), 14f, 14f, kpiBg)
-      canvas.drawRoundRect(RectF(306f, 106f, 551f, 172f), 14f, 14f, kpiBg)
+      canvas.drawText("Class Mean Score", 322f, kpiTop + 22f, subPaint)
+      canvas.drawText("${root.optDouble("meanScore")}", 322f, kpiTop + 50f, titlePaint)
 
-      canvas.drawText("Passing Rate (>= 75%)", 60f, 128f, subPaint)
-      canvas.drawText("${root.optInt("passingRate")}% (${root.optInt("passedCount")}/${root.optInt("totalStudents")})", 60f, 156f, titlePaint)
-
-      canvas.drawText("Class Mean Score", 322f, 128f, subPaint)
-      canvas.drawText("${root.optDouble("meanScore")}", 322f, 156f, titlePaint)
-
-      var y = drawTableHeader(canvas, 212f)
+      var y = drawTableHeader(canvas, kpiBottom + 36f)
 
       for (i in 0 until students.length()) {
         if (y > 790f) {
@@ -598,9 +867,9 @@ class ExamIQPdfModule(private val reactContext: ReactApplicationContext) :
         val pct = Math.round((score.toDouble() / total.toDouble()) * 1000.0) / 10.0
         val passed = pct >= 75.0
 
-        canvas.drawText(s.optString("id"), 44f, y, rowText)
-        canvas.drawText(s.optString("name"), 136f, y, rowText)
-        canvas.drawText(s.optString("section"), 308f, y, subPaint)
+        canvas.drawText(fitSingleLine(s.optString("id"), rowText, 86f), 44f, y, rowText)
+        canvas.drawText(fitSingleLine(s.optString("name"), rowText, 164f), 136f, y, rowText)
+        canvas.drawText(fitSingleLine(s.optString("section"), subPaint, 126f), 308f, y, subPaint)
         canvas.drawText("$score / $total", 442f, y, if (passed) rowText else failText)
         canvas.drawText(if (passed) "Passed" else "Below 75%", 498f, y, if (passed) rowText else failText)
         y += 10f

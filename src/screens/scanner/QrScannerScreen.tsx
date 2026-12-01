@@ -119,16 +119,16 @@ export const QrScannerScreen: React.FC = () => {
     }
   }, [isFocused]);
 
-  // Show a clear toast if no QR is detected within 10 seconds
+  // Show a clear error toast + feedback if no QR is detected within 3 seconds
   useEffect(() => {
     if (!isFocused || scannedMatch !== null) {
       return;
     }
     const timer = setTimeout(() => {
-      showToast('No QR detected');
-    }, 10000);
+      showErrorToast('No QR detected');
+    }, 3000);
     return () => clearTimeout(timer);
-  }, [isFocused, scannedMatch, showToast]);
+  }, [isFocused, scannedMatch, showErrorToast]);
 
   const handleQrDetected = useCallback(
     (rawValue: string) => {

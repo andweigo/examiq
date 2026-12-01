@@ -43,6 +43,7 @@ interface NativePdfBridge {
 export type PdfExportMode = 'sheet-only' | 'questions-only' | 'full-exam';
 
 export interface SheetPdfPayload {
+  schoolName?: string;
   subject: string;
   term: string;
   date: string;
@@ -50,6 +51,7 @@ export interface SheetPdfPayload {
   studentId: string;
   section: string;
   itemCount: number;
+  pointsPerItem?: number;
   paperSize: PaperSize;
   qrPayload: string;
   exportMode?: PdfExportMode;
