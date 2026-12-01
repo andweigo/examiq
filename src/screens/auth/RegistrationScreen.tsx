@@ -101,19 +101,6 @@ export const RegistrationScreen: React.FC = () => {
     }
   };
 
-  const handleSkip = async () => {
-    if (saving) {
-      return;
-    }
-    setSaving(true);
-    try {
-      await container.skipTeacherRegistration();
-      enterDashboard();
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleContinueSavedAccount = async (account: SavedAccountSummary) => {
     if (account.hasPin) {
       setUnlockPinInput('');
@@ -333,7 +320,7 @@ export const RegistrationScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* Bottom Primary CTA + Skip */}
+        {/* Bottom Primary CTA */}
         <View style={styles.bottomBlock}>
           <PillButton
             label={saving ? 'Saving profile...' : 'Create local profile'}
@@ -349,9 +336,6 @@ export const RegistrationScreen: React.FC = () => {
               style={styles.primaryBtn}
             />
           ) : null}
-          <Pressable onPress={handleSkip} style={styles.skipBtn}>
-            <Text style={styles.skipText}>Skip for now →</Text>
-          </Pressable>
         </View>
       </View>
 
@@ -595,15 +579,6 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     paddingVertical: 16,
-  },
-  skipBtn: {
-    alignItems: 'center',
-    paddingVertical: 6,
-  },
-  skipText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: Colors.inkMuted,
   },
   modalActions: {
     flexDirection: 'row',
