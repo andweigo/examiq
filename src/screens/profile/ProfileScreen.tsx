@@ -11,6 +11,7 @@ import {
 } from '@components/index';
 import {useProfileSettings, useRoster, useServices, useToast} from '@hooks/index';
 import {RootRoute, RootStackParamList} from '@navigation/routes';
+import {ProfileSettingsService} from '@services/ProfileSettingsService';
 import {Colors} from '@theme/colors';
 import {Radii} from '@theme/spacing';
 
@@ -70,8 +71,8 @@ export const ProfileScreen: React.FC = () => {
       showToast('Enter current PIN');
       return;
     }
-    if (!/^\d{4,6}$/.test(pinCode)) {
-      showToast('PIN must be 4–6 digits');
+    if (!ProfileSettingsService.isValidPin(pinCode)) {
+      showToast('PIN must be 6 digits');
       return;
     }
     if (pinCode !== confirmPin) {
@@ -301,34 +302,38 @@ export const ProfileScreen: React.FC = () => {
             variant="pin"
             label="Current PIN"
             value={currentPin}
-            onChangeText={setCurrentPin}
+            onChangeText={val =>
+              setCurrentPin(val.replace(/\D/g, '').slice(0, 6))
+            }
             keyboardType="number-pad"
             secureTextEntry
             maxLength={6}
-            placeholder="••••"
+            placeholder="••••••"
           />
         ) : null}
 
         <MinimalField
           variant="pin"
-          label="New PIN (4–6 digits)"
+          label="New PIN (6 digits)"
           value={pinCode}
-          onChangeText={setPinCode}
+          onChangeText={val => setPinCode(val.replace(/\D/g, '').slice(0, 6))}
           keyboardType="number-pad"
           secureTextEntry
           maxLength={6}
-          placeholder="••••"
+          placeholder="••••••"
         />
 
         <MinimalField
           variant="pin"
-          label="Confirm new PIN"
+          label="Confirm 6-digit PIN"
           value={confirmPin}
-          onChangeText={setConfirmPin}
+          onChangeText={val =>
+            setConfirmPin(val.replace(/\D/g, '').slice(0, 6))
+          }
           keyboardType="number-pad"
           secureTextEntry
           maxLength={6}
-          placeholder="••••"
+          placeholder="••••••"
         />
       </FormModal>
 
@@ -366,8 +371,8 @@ export const ProfileScreen: React.FC = () => {
         title="Delete all local data"
         subtitle={
           pinHash
-            ? 'Enter your device PIN to permanently wipe SQLite records, exams, students, and scan images.'
-            : 'For safety, set a 4-digit device PIN before erasing your local records.'
+            ? 'Enter your 6-digit device PIN to permanently wipe SQLite records, exams, students, and scan images.'
+            : 'For safety, set a 6-digit device PIN before erasing your local records.'
         }
         onClose={() => setDeleteModalOpen(false)}
         footer={
@@ -395,13 +400,15 @@ export const ProfileScreen: React.FC = () => {
         {pinHash ? (
           <MinimalField
             variant="pin"
-            label="Enter device PIN"
+            label="Enter 6-digit device PIN"
             value={deletePinInput}
-            onChangeText={setDeletePinInput}
+            onChangeText={val =>
+              setDeletePinInput(val.replace(/\D/g, '').slice(0, 6))
+            }
             keyboardType="number-pad"
             secureTextEntry
             maxLength={6}
-            placeholder="••••"
+            placeholder="••••••"
           />
         ) : (
           <Text style={styles.warningNote}>

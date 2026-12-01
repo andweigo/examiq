@@ -93,7 +93,7 @@ export const PRIVACY_POLICY_RA10173: readonly PolicySection[] = [
   },
   {
     heading: '5. Organizational & Technical Security Safeguards (Sec. 20)',
-    body: '• Multi-Teacher Account Isolation: Logging out clears the live workspace and isolates each teacher’s classes, students, and exams inside separate local account vaults.\n• PIN Lock Protection: Optional 4–6 digit hashed device PIN restricts unlocking accounts, changing PINs (current PIN required), and erasing local data, with failed attempts logged in Device Alerts.',
+    body: '• Multi-Teacher Account Isolation: Logging out clears the live workspace and isolates each teacher’s classes, students, and exams inside separate local account vaults.\n• PIN Lock Protection: Optional 6-digit hashed device PIN restricts unlocking accounts, changing PINs (current PIN required), and erasing local data, with failed attempts logged in Device Alerts.',
   },
   {
     heading: '6. Data Subject Rights (Sec. 16, RA 10173)',

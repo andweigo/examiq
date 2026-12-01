@@ -268,17 +268,17 @@ describe('ExamIQ OOP Core & Functional Flows', () => {
       name: 'Prof. Elena Reyes',
       school: 'Calapan National High School',
       role: 'Mathematics & Science Teacher',
-      pin: '2580',
+      pin: '258014',
     });
 
     expect(container.profileSettingsService.getState().isRegistered).toBe(true);
-    expect(container.profileSettingsService.verifyDevicePin('1111')).toBe(false);
-    expect(container.profileSettingsService.verifyDevicePin('2580')).toBe(true);
+    expect(container.profileSettingsService.verifyDevicePin('111111')).toBe(false);
+    expect(container.profileSettingsService.verifyDevicePin('258014')).toBe(true);
 
     container.rosterService.addStudent('Temp Wipe Check', 'Grade 10 Rizal');
 
     // Wrong PIN must not wipe data
-    const wrongResult = await container.wipeAllDataWithPin('9999');
+    const wrongResult = await container.wipeAllDataWithPin('999999');
     expect(wrongResult).toBe(false);
     expect(container.profileSettingsService.getState().isRegistered).toBe(true);
     expect(
@@ -288,7 +288,7 @@ describe('ExamIQ OOP Core & Functional Flows', () => {
     ).toBe(true);
 
     // Correct PIN wipes stores and resets back to Registration
-    const okResult = await container.wipeAllDataWithPin('2580');
+    const okResult = await container.wipeAllDataWithPin('258014');
     expect(okResult).toBe(true);
     expect(container.profileSettingsService.getState().isRegistered).toBe(false);
     expect(container.profileSettingsService.getState().pinHash).toBeNull();
@@ -305,7 +305,7 @@ describe('ExamIQ OOP Core & Functional Flows', () => {
       name: 'Juan Dela Cruz',
       school: 'Manila Science High School',
       role: 'Physics Teacher',
-      pin: '4321',
+      pin: '432190',
     });
 
     expect(container.profileSettingsService.getState().isRegistered).toBe(true);
@@ -339,7 +339,7 @@ describe('ExamIQ OOP Core & Functional Flows', () => {
     expect(restarted.profileSettingsService.getState().teacher.school).toBe(
       'Manila Science High School',
     );
-    expect(restarted.profileSettingsService.verifyDevicePin('4321')).toBe(true);
+    expect(restarted.profileSettingsService.verifyDevicePin('432190')).toBe(true);
     expect(
       restarted.rosterService
         .getState()
@@ -369,8 +369,8 @@ describe('ExamIQ OOP Core & Functional Flows', () => {
     expect(restarted.getSavedAccounts().length).toBe(2);
 
     // Unlocking Teacher A requires correct PIN and restores ONLY Teacher A's data
-    expect(await restarted.unlockSavedTeacherSession('0000', accA)).toBe(false);
-    expect(await restarted.unlockSavedTeacherSession('4321', accA)).toBe(true);
+    expect(await restarted.unlockSavedTeacherSession('000000', accA)).toBe(false);
+    expect(await restarted.unlockSavedTeacherSession('432190', accA)).toBe(true);
     expect(restarted.profileSettingsService.getState().isRegistered).toBe(true);
     expect(restarted.rosterService.getState().students.map(s => s.name)).toEqual([
       'Maria Cruz',
@@ -470,17 +470,24 @@ describe('ExamIQ OOP Core & Functional Flows', () => {
     ).toBe(initialRizalCount);
   });
 
-  test('ProfileSettingsService requires current PIN before changing an existing device PIN', () => {
+  test('ProfileSettingsService enforces 6-digit PIN validation and requires current PIN before changing', () => {
     const {profileSettingsService} = ServiceContainer.getInstance();
 
-    // Setting initial PIN succeeds without a prior PIN
-    expect(profileSettingsService.changeDevicePin('1234')).toBe(true);
-    expect(profileSettingsService.verifyDevicePin('1234')).toBe(true);
+    // Non-6-digit PINs are rejected
+    expect(profileSettingsService.changeDevicePin('1234')).toBe(false);
+    expect(profileSettingsService.changeDevicePin('12345')).toBe(false);
+    expect(profileSettingsService.changeDevicePin('1234567')).toBe(false);
+    expect(profileSettingsService.changeDevicePin('12ab56')).toBe(false);
+    expect(profileSettingsService.getState().pinHash).toBeNull();
+
+    // Setting initial 6-digit PIN succeeds without a prior PIN
+    expect(profileSettingsService.changeDevicePin('123456')).toBe(true);
+    expect(profileSettingsService.verifyDevicePin('123456')).toBe(true);
 
     // Changing without current PIN or with wrong current PIN fails and logs a security alert
-    expect(profileSettingsService.changeDevicePin('5678')).toBe(false);
-    expect(profileSettingsService.changeDevicePin('5678', '0000')).toBe(false);
-    expect(profileSettingsService.verifyDevicePin('1234')).toBe(true);
+    expect(profileSettingsService.changeDevicePin('567890')).toBe(false);
+    expect(profileSettingsService.changeDevicePin('567890', '000000')).toBe(false);
+    expect(profileSettingsService.verifyDevicePin('123456')).toBe(true);
     expect(
       profileSettingsService
         .getState()
@@ -490,9 +497,9 @@ describe('ExamIQ OOP Core & Functional Flows', () => {
     ).toBe(true);
 
     // Changing with correct current PIN updates PIN cleanly
-    expect(profileSettingsService.changeDevicePin('5678', '1234')).toBe(true);
-    expect(profileSettingsService.verifyDevicePin('1234')).toBe(false);
-    expect(profileSettingsService.verifyDevicePin('5678')).toBe(true);
+    expect(profileSettingsService.changeDevicePin('567890', '123456')).toBe(true);
+    expect(profileSettingsService.verifyDevicePin('123456')).toBe(false);
+    expect(profileSettingsService.verifyDevicePin('567890')).toBe(true);
   });
 
   test('ScanningService.reapplyOmrSensitivity dynamically reclassifies light and lagpas shading across Strict/Balanced/Lenient', () => {

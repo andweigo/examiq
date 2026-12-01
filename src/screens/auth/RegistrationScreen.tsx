@@ -24,6 +24,7 @@ import {
 } from '@components/index';
 import {useProfileSettings, useServices, useToast} from '@hooks/index';
 import {RootRoute, RootStackParamList} from '@navigation/routes';
+import {ProfileSettingsService} from '@services/ProfileSettingsService';
 import {Colors} from '@theme/colors';
 import {Radii} from '@theme/spacing';
 
@@ -82,8 +83,8 @@ export const RegistrationScreen: React.FC = () => {
       showToast('Enter your full name');
       return;
     }
-    if (pin.trim().length > 0 && !/^\d{4,6}$/.test(pin.trim())) {
-      showToast('PIN must be 4–6 digits');
+    if (pin.trim().length > 0 && !ProfileSettingsService.isValidPin(pin)) {
+      showToast('PIN must be 6 digits');
       return;
     }
     setSaving(true);
@@ -282,15 +283,17 @@ export const RegistrationScreen: React.FC = () => {
 
             <View style={styles.fieldGroup}>
               <View style={styles.pinLabelRow}>
-                <Text style={styles.fieldLabel}>4-digit device PIN</Text>
+                <Text style={styles.fieldLabel}>6-digit device PIN</Text>
                 <Text style={styles.optionalTag}>Optional lock</Text>
               </View>
               <View style={styles.pinPillRow}>
                 <TextInput
                   ref={pinInputRef}
                   value={pin}
-                  onChangeText={setPin}
-                  placeholder="e.g. 4-digit PIN"
+                  onChangeText={val =>
+                    setPin(val.replace(/\D/g, '').slice(0, 6))
+                  }
+                  placeholder="e.g. 6-digit PIN"
                   placeholderTextColor={Colors.inkPlaceholder}
                   keyboardType="number-pad"
                   returnKeyType="done"
@@ -397,13 +400,15 @@ export const RegistrationScreen: React.FC = () => {
         }>
         <MinimalField
           variant="pin"
-          label="Device PIN"
+          label="6-digit Device PIN"
           value={unlockPinInput}
-          onChangeText={setUnlockPinInput}
+          onChangeText={val =>
+            setUnlockPinInput(val.replace(/\D/g, '').slice(0, 6))
+          }
           keyboardType="number-pad"
           secureTextEntry
           maxLength={6}
-          placeholder="••••"
+          placeholder="••••••"
         />
       </FormModal>
 

@@ -85,7 +85,7 @@ export class ProfileSettingsService extends ObservableStore<ProfileSettingsState
     const currentDbSize = this.getState().backup.databaseSizeLabel;
     const cleanPin = input.pin?.trim();
     const pinHash =
-      cleanPin && /^\d{4,6}$/.test(cleanPin)
+      cleanPin && ProfileSettingsService.isValidPin(cleanPin)
         ? ChecksumUtil.compute(`EXAMIQ_PIN|${cleanPin}`)
         : null;
 
@@ -146,7 +146,7 @@ export class ProfileSettingsService extends ObservableStore<ProfileSettingsState
     pin?: string;
   }): void {
     this.updateTeacherProfile(input.name, input.school, input.role);
-    if (input.pin && /^\d{4,6}$/.test(input.pin.trim())) {
+    if (input.pin && ProfileSettingsService.isValidPin(input.pin)) {
       this.setDevicePin(input.pin.trim());
     }
     this.setState(prev => ({
@@ -219,6 +219,12 @@ export class ProfileSettingsService extends ObservableStore<ProfileSettingsState
     return ChecksumUtil.compute(`EXAMIQ_PIN|${rawPin.trim()}`) === currentHash;
   }
 
+  public static readonly PIN_LENGTH = 6;
+
+  public static isValidPin(rawPin: string): boolean {
+    return /^\d{6}$/.test(rawPin.trim());
+  }
+
   public static verifyPinAgainstHash(rawPin: string, pinHash: string | null): boolean {
     if (!pinHash) {
       return true;
@@ -264,7 +270,10 @@ export class ProfileSettingsService extends ObservableStore<ProfileSettingsState
     }));
   }
 
-  public setDevicePin(rawPin: string): void {
+  public setDevicePin(rawPin: string): boolean {
+    if (!ProfileSettingsService.isValidPin(rawPin)) {
+      return false;
+    }
     const hadPin = Boolean(this.getState().pinHash);
     const hash = ChecksumUtil.compute(`EXAMIQ_PIN|${rawPin.trim()}`);
     this.setState(prev => ({...prev, pinHash: hash}));
@@ -274,12 +283,16 @@ export class ProfileSettingsService extends ObservableStore<ProfileSettingsState
       category: 'security',
       targetRoute: 'Profile',
     });
+    return true;
   }
 
   /**
-   * Changes the device PIN, strictly requiring the existing PIN first whenever one is already set.
+   * Changes the device PIN, strictly requiring a valid 6-digit PIN and the existing PIN first whenever one is already set.
    */
   public changeDevicePin(newPin: string, currentPin?: string): boolean {
+    if (!ProfileSettingsService.isValidPin(newPin)) {
+      return false;
+    }
     const hasExistingPin = Boolean(this.getState().pinHash);
     if (hasExistingPin) {
       if (!currentPin || !this.verifyDevicePin(currentPin)) {
@@ -292,8 +305,7 @@ export class ProfileSettingsService extends ObservableStore<ProfileSettingsState
         return false;
       }
     }
-    this.setDevicePin(newPin);
-    return true;
+    return this.setDevicePin(newPin);
   }
 
   public toggleSetting(
