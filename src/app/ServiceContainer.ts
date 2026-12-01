@@ -295,6 +295,15 @@ export class ServiceContainer {
       this.snapshotActiveWorkspaceIntoVault();
     });
 
+    const initialAlerts = this.profileSettingsService.getState().alerts;
+    for (const alert of [...initialAlerts].reverse()) {
+      void this.notificationEngine.sendDeviceAlert(
+        alert.title,
+        alert.detail,
+        alert.category,
+      );
+    }
+
     await this.flushNow();
     return newAccountId;
   }
@@ -393,6 +402,11 @@ export class ServiceContainer {
             alerts: [alertEntry, ...workspace.profile.alerts].slice(0, 40),
           },
         };
+        void this.notificationEngine.sendDeviceAlert(
+          alertEntry.title,
+          alertEntry.detail,
+          alertEntry.category,
+        );
         await this.flushNow();
         return false;
       }

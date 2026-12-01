@@ -77,6 +77,7 @@ export class DeviceNotificationEngine extends BaseEngine {
       return false;
     }
     try {
+      await this.requestPermission();
       return await this.bridge!.notify(
         title,
         body?.trim() || 'Open ExamIQ to review details.',
