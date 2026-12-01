@@ -11,7 +11,8 @@ class ExamIQNativePackage : ReactPackage {
       ExamIQSqliteModule(reactContext),
       ExamIQPdfModule(reactContext),
       ExamIQOmrModule(reactContext),
-      ExamIQFilePickerModule(reactContext)
+      ExamIQFilePickerModule(reactContext),
+      ExamIQNotificationModule(reactContext)
     )
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =

@@ -60,6 +60,7 @@ const ExamIQShell: React.FC = () => {
           : RootRoute.Onboarding,
       );
       setHydrated(true);
+      void container.notificationEngine.requestPermission();
     });
     return () => {
       active = false;

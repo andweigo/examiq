@@ -1,11 +1,19 @@
-import React, {useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {useCallback, useState} from 'react';
+import {
+  FlatList,
+  ListRenderItemInfo,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {
   BackHeader,
   DisplayHeading,
   FormModal,
+  LazyListFooter,
   MinimalField,
   NotchedCard,
   OwlMascot,
@@ -13,7 +21,7 @@ import {
   ScreenLayout,
 } from '@components/index';
 import {SubjectView} from '@data/database/SeedData';
-import {useRoster, useToast} from '@hooks/index';
+import {useLazyList, useRoster, useToast} from '@hooks/index';
 import {RootRoute, RootStackParamList} from '@navigation/routes';
 import {Colors} from '@theme/colors';
 
@@ -37,23 +45,25 @@ export const SubjectsScreen: React.FC = () => {
   const [sectionsLabel, setSectionsLabel] = useState('');
   const [accentColor, setAccentColor] = useState<string>(Colors.cyan);
 
-  const openAdd = () => {
+  const lazySubjects = useLazyList(subjects, 15, 'subjects');
+
+  const openAdd = useCallback(() => {
     setEditing(null);
     setName('');
     setCode('');
     setSectionsLabel('');
     setAccentColor(Colors.cyan);
     setModalOpen(true);
-  };
+  }, []);
 
-  const openEdit = (sub: SubjectView) => {
+  const openEdit = useCallback((sub: SubjectView) => {
     setEditing(sub);
     setName(sub.name);
     setCode(sub.code);
     setSectionsLabel(sub.sections);
     setAccentColor(sub.color);
     setModalOpen(true);
-  };
+  }, []);
 
   const handleSaveSubject = () => {
     if (!name.trim()) {
@@ -87,50 +97,84 @@ export const SubjectsScreen: React.FC = () => {
     showToast(`Removed ${editing.name}`);
   };
 
+  const renderSubjectCard = useCallback(
+    ({item: sub}: ListRenderItemInfo<SubjectView>) => (
+      <NotchedCard
+        backgroundColor={sub.color}
+        style={styles.subjectCard}
+        onPress={() => openEdit(sub)}>
+        <View style={styles.cardTop}>
+          <Text style={styles.meta} numberOfLines={1} ellipsizeMode="tail">
+            {sub.code}
+            {sub.sections ? ` · ${sub.sections}` : ''}
+          </Text>
+          <View style={styles.editChip}>
+            <Text style={styles.editTag}>Edit</Text>
+          </View>
+        </View>
+        <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
+          {sub.name}
+        </Text>
+        <Text style={styles.rate}>Passing rate: {sub.passingRate}%</Text>
+      </NotchedCard>
+    ),
+    [openEdit],
+  );
+
+  const keyExtractor = useCallback((item: SubjectView) => item.id, []);
+
   return (
-    <ScreenLayout activeTab="profile">
-      <BackHeader
-        onBack={() => navigation.navigate(RootRoute.Profile)}
-        right={
-          <Pressable onPress={openAdd}>
-            <Text style={styles.actionPurple}>+ Subject</Text>
-          </Pressable>
+    <ScreenLayout activeTab="profile" scrollable={false}>
+      <FlatList
+        data={lazySubjects.visibleItems}
+        renderItem={renderSubjectCard}
+        keyExtractor={keyExtractor}
+        onEndReached={lazySubjects.loadMore}
+        onEndReachedThreshold={0.4}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
+        windowSize={7}
+        removeClippedSubviews
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          <View>
+            <BackHeader onBack={() => navigation.navigate(RootRoute.Profile)} />
+
+            <View style={styles.headerRow}>
+              <DisplayHeading lightText="Assigned" boldText="subjects" />
+              <PillButton
+                label="+ New"
+                variant="dark"
+                compact
+                onPress={openAdd}
+              />
+            </View>
+          </View>
+        }
+        ListFooterComponent={
+          <LazyListFooter
+            hasMore={lazySubjects.hasMore}
+            visibleCount={lazySubjects.visibleCount}
+            totalCount={lazySubjects.totalCount}
+          />
+        }
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <OwlMascot pose="empty" size={104} />
+            <Text style={styles.emptyTitle}>No subjects yet</Text>
+            <Text style={styles.emptySub}>
+              Add your teaching subjects to organize exams and passing rates.
+            </Text>
+            <PillButton
+              label="+ Create subject"
+              variant="dark"
+              compact
+              onPress={openAdd}
+            />
+          </View>
         }
       />
-
-      <DisplayHeading
-        lightText="Assigned"
-        boldText="subjects"
-        style={styles.heading}
-      />
-
-      <View style={styles.cards}>
-        {subjects.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <OwlMascot pose="empty" size={96} />
-            <Text style={styles.emptyTitle}>No subjects assigned yet</Text>
-            <Text style={styles.emptySub}>
-              Tap + Subject above to add your teaching subjects.
-            </Text>
-          </View>
-        ) : (
-          subjects.map(sub => (
-            <NotchedCard
-              key={sub.id}
-              backgroundColor={sub.color}
-              onPress={() => openEdit(sub)}>
-              <View style={styles.cardTop}>
-                <Text style={styles.meta}>
-                  {sub.code} · {sub.sections}
-                </Text>
-                <Text style={styles.editTag}>Edit</Text>
-              </View>
-              <Text style={styles.name}>{sub.name}</Text>
-              <Text style={styles.rate}>Passing rate: {sub.passingRate}%</Text>
-            </NotchedCard>
-          ))
-        )}
-      </View>
 
       <FormModal
         visible={modalOpen}
@@ -212,32 +256,44 @@ export const SubjectsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  actionPurple: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.purpleDeep,
+  listContent: {
+    paddingTop: 16,
+    paddingBottom: 32,
+    flexGrow: 1,
   },
-  heading: {
-    marginBottom: 20,
-  },
-  cards: {
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 12,
+    marginBottom: 18,
+  },
+  subjectCard: {
+    marginBottom: 14,
   },
   cardTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   meta: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 11,
     color: Colors.inkPrimary,
     opacity: 0.78,
+  },
+  editChip: {
+    backgroundColor: 'rgba(17,17,17,0.1)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
   },
   editTag: {
     fontSize: 11,
     fontWeight: '600',
     color: Colors.inkPrimary,
-    opacity: 0.72,
   },
   name: {
     fontSize: 20,
@@ -281,19 +337,23 @@ const styles = StyleSheet.create({
     transform: [{scale: 1.08}],
   },
   emptyBox: {
-    paddingVertical: 32,
+    paddingVertical: 40,
+    paddingHorizontal: 16,
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   emptyTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     color: Colors.inkPrimary,
+    textAlign: 'center',
   },
   emptySub: {
     fontSize: 12,
     color: Colors.inkMuted,
     textAlign: 'center',
+    lineHeight: 17,
+    marginBottom: 8,
   },
   modalActions: {
     flexDirection: 'row',

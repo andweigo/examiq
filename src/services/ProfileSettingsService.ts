@@ -53,6 +53,8 @@ function buildInitials(name: string): string {
  * Profile, Device PIN, Settings, Local Backups, Exports, and Deep-Linked Alerts.
  */
 export class ProfileSettingsService extends ObservableStore<ProfileSettingsState> {
+  private onAlertPushed: ((alert: DeviceAlertView) => void) | null = null;
+
   constructor() {
     super({
       activeAccountId: null,
@@ -67,6 +69,12 @@ export class ProfileSettingsService extends ObservableStore<ProfileSettingsState
       lastBackupSnapshotJson: null,
       lastBackupAtIso: null,
     });
+  }
+
+  public setOnAlertPushed(
+    listener: ((alert: DeviceAlertView) => void) | null,
+  ): void {
+    this.onAlertPushed = listener;
   }
 
   public startFreshAccountProfile(
@@ -388,6 +396,7 @@ export class ProfileSettingsService extends ObservableStore<ProfileSettingsState
       ...prev,
       alerts: [alert, ...prev.alerts].slice(0, 40),
     }));
+    this.onAlertPushed?.(alert);
   }
 
   /**

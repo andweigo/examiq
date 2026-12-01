@@ -193,20 +193,17 @@ export const ClassesScreen: React.FC = () => {
         }
         ListHeaderComponent={
           <View>
-            <BackHeader
-              onBack={() => navigation.navigate(RootRoute.Profile)}
-              right={
-                <Pressable onPress={openAdd} hitSlop={8}>
-                  <Text style={styles.actionPurple}>+ Section</Text>
-                </Pressable>
-              }
-            />
+            <BackHeader onBack={() => navigation.navigate(RootRoute.Profile)} />
 
-            <DisplayHeading
-              lightText="Classes &"
-              boldText="sections"
-              style={styles.heading}
-            />
+            <View style={styles.headerRow}>
+              <DisplayHeading lightText="Classes &" boldText="sections" />
+              <PillButton
+                label="+ New"
+                variant="dark"
+                compact
+                onPress={openAdd}
+              />
+            </View>
 
             {classes.length > 0 ? (
               <View style={styles.searchSection}>
@@ -241,7 +238,7 @@ export const ClassesScreen: React.FC = () => {
         }
         ListEmptyComponent={
           <View style={styles.emptyBox}>
-            <OwlMascot pose="empty" size={96} />
+            <OwlMascot pose="empty" size={104} />
             <Text style={styles.emptyTitle}>
               {searchQuery.trim()
                 ? 'No matching sections'
@@ -250,8 +247,16 @@ export const ClassesScreen: React.FC = () => {
             <Text style={styles.emptySub}>
               {searchQuery.trim()
                 ? 'Try a different grade level, section name, or advisor.'
-                : 'Tap + Section above to create your first class section.'}
+                : 'Create your first class section to enroll students and assign exams.'}
             </Text>
+            {!searchQuery.trim() ? (
+              <PillButton
+                label="+ Create section"
+                variant="dark"
+                compact
+                onPress={openAdd}
+              />
+            ) : null}
           </View>
         }
       />
@@ -313,13 +318,12 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
     flexGrow: 1,
   },
-  actionPurple: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.purpleDeep,
-  },
-  heading: {
-    marginBottom: 14,
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 16,
   },
   searchSection: {
     gap: 8,
@@ -406,20 +410,23 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   emptyBox: {
-    paddingVertical: 32,
+    paddingVertical: 40,
+    paddingHorizontal: 16,
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   emptyTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     color: Colors.inkPrimary,
+    textAlign: 'center',
   },
   emptySub: {
     fontSize: 12,
     color: Colors.inkMuted,
     textAlign: 'center',
     lineHeight: 17,
+    marginBottom: 8,
   },
   modalActions: {
     flexDirection: 'row',

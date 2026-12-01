@@ -307,6 +307,17 @@ export const StudentsScreen: React.FC = () => {
 
   const keyExtractor = useCallback((item: StudentRecordView) => item.id, []);
 
+  const openAddModal = useCallback(() => {
+    setAddMode('single');
+    setNewName('');
+    setNewStudentId('');
+    setNewSection(sectionLabels[0] ?? '');
+    setCsvDraft('');
+    setPickedFile(null);
+    setImportError(null);
+    setAddModalOpen(true);
+  }, [sectionLabels]);
+
   return (
     <ScreenLayout activeTab="profile" scrollable={false}>
       <FlatList
@@ -332,31 +343,17 @@ export const StudentsScreen: React.FC = () => {
         }
         ListHeaderComponent={
           <View>
-            <BackHeader
-              onBack={() => navigation.navigate(RootRoute.Profile)}
-              right={
-                <Pressable
-                  hitSlop={8}
-                  onPress={() => {
-                    setAddMode('single');
-                    setNewName('');
-                    setNewStudentId('');
-                    setNewSection(sectionLabels[0] ?? '');
-                    setCsvDraft('');
-                    setPickedFile(null);
-                    setImportError(null);
-                    setAddModalOpen(true);
-                  }}>
-                  <Text style={styles.actionPurple}>+ Add / Excel</Text>
-                </Pressable>
-              }
-            />
+            <BackHeader onBack={() => navigation.navigate(RootRoute.Profile)} />
 
-            <DisplayHeading
-              lightText="Student"
-              boldText="roster"
-              style={styles.heading}
-            />
+            <View style={styles.headerRow}>
+              <DisplayHeading lightText="Student" boldText="roster" />
+              <PillButton
+                label="+ Add / Excel"
+                variant="dark"
+                compact
+                onPress={openAddModal}
+              />
+            </View>
 
             {students.length > 0 ? (
               <View style={styles.searchBox}>
@@ -398,17 +395,25 @@ export const StudentsScreen: React.FC = () => {
         }
         ListEmptyComponent={
           <View style={styles.emptyBox}>
-            <OwlMascot pose="empty" size={96} />
+            <OwlMascot pose="empty" size={104} />
             <Text style={styles.emptyTitle}>
               {searchQuery.trim()
                 ? 'No matching students'
-                : 'No students in this list yet'}
+                : 'No students yet'}
             </Text>
             <Text style={styles.emptySub}>
               {searchQuery.trim()
                 ? 'Try a different name, ID, or switch the section filter.'
-                : 'Tap + Add / Excel above to add students manually or import a saved spreadsheet.'}
+                : 'Add students manually or import a saved Excel (.xlsx) / CSV class list.'}
             </Text>
+            {!searchQuery.trim() ? (
+              <PillButton
+                label="+ Add / Excel"
+                variant="dark"
+                compact
+                onPress={openAddModal}
+              />
+            ) : null}
           </View>
         }
       />
@@ -624,13 +629,12 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
     flexGrow: 1,
   },
-  actionPurple: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.purpleDeep,
-  },
-  heading: {
-    marginBottom: 14,
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 16,
   },
   searchBox: {
     flexDirection: 'row',
@@ -808,20 +812,23 @@ const styles = StyleSheet.create({
     minHeight: 98,
   },
   emptyBox: {
-    paddingVertical: 32,
+    paddingVertical: 40,
+    paddingHorizontal: 16,
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   emptyTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     color: Colors.inkPrimary,
+    textAlign: 'center',
   },
   emptySub: {
     fontSize: 12,
     color: Colors.inkMuted,
     textAlign: 'center',
     lineHeight: 17,
+    marginBottom: 8,
   },
   modalActions: {
     flexDirection: 'row',

@@ -1,6 +1,7 @@
 import {IQrCodec} from '@core/interfaces/IEngines';
 import {FilePickerEngine} from '@engines/backup/FilePickerEngine';
 import {SqlitePersistenceEngine} from '@engines/backup/SqlitePersistenceEngine';
+import {DeviceNotificationEngine} from '@engines/notifications/DeviceNotificationEngine';
 import {NativeOmrEngine} from '@engines/omr/NativeOmrEngine';
 import {PdfExportEngine} from '@engines/pdf/PdfExportEngine';
 import {QrPayloadCodec} from '@engines/qr/QrPayloadCodec';
@@ -59,6 +60,7 @@ export class ServiceContainer {
   public readonly filePickerEngine: FilePickerEngine;
   public readonly pdfEngine: PdfExportEngine;
   public readonly omrEngine: NativeOmrEngine;
+  public readonly notificationEngine: DeviceNotificationEngine;
 
   public readonly examService: ExamService;
   public readonly rosterService: RosterService;
@@ -91,10 +93,21 @@ export class ServiceContainer {
     this.filePickerEngine = new FilePickerEngine();
     this.pdfEngine = new PdfExportEngine();
     this.omrEngine = new NativeOmrEngine();
+    this.notificationEngine = new DeviceNotificationEngine();
 
     this.examService = new ExamService();
     this.rosterService = new RosterService();
     this.profileSettingsService = new ProfileSettingsService();
+    this.profileSettingsService.setOnAlertPushed(alert => {
+      if (this.isHydrating) {
+        return;
+      }
+      void this.notificationEngine.sendDeviceAlert(
+        alert.title,
+        alert.detail,
+        alert.category,
+      );
+    });
     this.scanningService = new ScanningService(
       this.rosterService,
       this.examService,
