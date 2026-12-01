@@ -1,9 +1,10 @@
 import React, {ComponentRef, useCallback, useEffect, useRef, useState} from 'react';
 import {
   BackHandler,
+  FlatList,
+  ListRenderItemInfo,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -17,6 +18,7 @@ import {
   DisplayHeading,
   FilterPills,
   FormModal,
+  LazyListFooter,
   MinimalField,
   OwlMascot,
   PillButton,
@@ -25,8 +27,8 @@ import {
 } from '@components/index';
 import {BUBBLE_CHOICES} from '@constants/omr';
 import {BubbleChoice} from '@core/types/common';
-import {QuestionKind} from '@data/database/SeedData';
-import {useExams, useToast} from '@hooks/index';
+import {BuilderQuestionView, QuestionKind} from '@data/database/SeedData';
+import {useExams, useLazyList, useToast} from '@hooks/index';
 import {RootRoute, RootStackParamList} from '@navigation/routes';
 import {Colors} from '@theme/colors';
 import {Radii} from '@theme/spacing';
@@ -77,6 +79,8 @@ export const ExamBuilderScreen: React.FC = () => {
   const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(
     null,
   );
+
+  const lazyQuestions = useLazyList(questions, 15, selectedExam.id);
 
   // Auto-populate editable items if an existing exam has an answer key but no question entries yet
   useEffect(() => {
@@ -343,12 +347,19 @@ export const ExamBuilderScreen: React.FC = () => {
         ) : null}
       </View>
 
-      <ScrollView
+      <FlatList
+        data={lazyQuestions.visibleItems}
+        keyExtractor={(q, idx) => `${q.num}-${idx}`}
+        onEndReached={lazyQuestions.loadMore}
+        onEndReachedThreshold={0.4}
         style={styles.flex}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.scrollList}>
-        {questions.length === 0 ? (
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
+        windowSize={7}
+        contentContainerStyle={styles.scrollList}
+        ListEmptyComponent={
           <View style={styles.emptyCard}>
             <OwlMascot pose="empty" size={96} />
             <Text style={styles.emptyTitle}>No questions yet</Text>
@@ -357,110 +368,108 @@ export const ExamBuilderScreen: React.FC = () => {
               Essay (manual) items.
             </Text>
           </View>
-        ) : (
-          <View style={styles.questionList}>
-            {questions.map((q, qIdx) => {
-              const isEssay = q.kind === 'essay';
-              return (
-                <View
-                  key={`${q.num}-${q.text.slice(0, 12)}`}
-                  style={styles.questionCard}>
-                  <View style={styles.questionHeader}>
-                    <Pressable
-                      onPress={() => openEditModal(qIdx)}
-                      style={styles.flex}>
-                      <Text style={styles.questionPrompt}>
-                        {q.num}. {q.text}
-                      </Text>
-                    </Pressable>
-                    <View style={styles.headerBadges}>
-                      {isEssay ? (
-                        <View style={styles.essayBadge}>
-                          <Text style={styles.essayBadgeText}>
-                            Essay · {q.maxPoints ?? 10}p
-                          </Text>
-                        </View>
-                      ) : (
-                        <Pressable
-                          onPress={() => {
-                            const nextKey = service.cycleQuestionAnswer(qIdx);
-                            showToast(`Q${q.num} key: ${nextKey}`);
-                          }}
-                          style={styles.keyBadge}>
-                          <Text style={styles.keyBadgeText}>
-                            Key: {q.answer}
-                          </Text>
-                        </Pressable>
-                      )}
-                      <View
-                        ref={node => {
-                          moreBtnRefs.current[qIdx] = node;
-                        }}
-                        collapsable={false}>
-                        <Pressable
-                          onPress={() => openQuestionMenu(qIdx)}
-                          hitSlop={8}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Options for question ${q.num}`}
-                          style={styles.moreBtn}>
-                          <Text style={styles.moreBtnGlyph}>⋮</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  </View>
-
+        }
+        ListFooterComponent={
+          <LazyListFooter
+            hasMore={lazyQuestions.hasMore}
+            visibleCount={lazyQuestions.visibleCount}
+            totalCount={lazyQuestions.totalCount}
+          />
+        }
+        renderItem={({item: q, index: qIdx}: ListRenderItemInfo<BuilderQuestionView>) => {
+          const isEssay = q.kind === 'essay';
+          return (
+            <View style={styles.questionCard}>
+              <View style={styles.questionHeader}>
+                <Pressable
+                  onPress={() => openEditModal(qIdx)}
+                  style={styles.flex}>
+                  <Text style={styles.questionPrompt}>
+                    {q.num}. {q.text}
+                  </Text>
+                </Pressable>
+                <View style={styles.headerBadges}>
                   {isEssay ? (
-                    <View style={styles.essayMetaBox}>
-                      <Text style={styles.essayMetaText}>
-                        Manual teacher check · Not scanned on OMR bubble sheet
+                    <View style={styles.essayBadge}>
+                      <Text style={styles.essayBadgeText}>
+                        Essay · {q.maxPoints ?? 10}p
                       </Text>
-                      {q.rubric ? (
-                        <Text style={styles.essayRubricText}>
-                          Rubric: {q.rubric}
-                        </Text>
-                      ) : null}
                     </View>
                   ) : (
-                    <View style={styles.choicesGrid}>
-                      {q.choices.map((choiceText, cIdx) => {
-                        const letter = BUBBLE_CHOICES[cIdx];
-                        const isAnswer = letter === q.answer;
-                        return (
-                          <Pressable
-                            key={letter}
-                            onPress={() => {
-                              setMenuAnchor(null);
-                              service.setQuestionAnswer(qIdx, letter);
-                            }}
-                            style={[
-                              styles.choicePill,
-                              isAnswer
-                                ? styles.choicePillActive
-                                : styles.choicePillIdle,
-                            ]}>
-                            <Text
-                              style={[
-                                styles.choiceText,
-                                isAnswer
-                                  ? styles.choiceTextActive
-                                  : styles.choiceTextIdle,
-                              ]}>
-                              <Text style={styles.choiceLetter}>
-                                {letter}.{' '}
-                              </Text>
-                              {choiceText}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
+                    <Pressable
+                      onPress={() => {
+                        const nextKey = service.cycleQuestionAnswer(qIdx);
+                        showToast(`Q${q.num} key: ${nextKey}`);
+                      }}
+                      style={styles.keyBadge}>
+                      <Text style={styles.keyBadgeText}>Key: {q.answer}</Text>
+                    </Pressable>
                   )}
+                  <View
+                    ref={node => {
+                      moreBtnRefs.current[qIdx] = node;
+                    }}
+                    collapsable={false}>
+                    <Pressable
+                      onPress={() => openQuestionMenu(qIdx)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Options for question ${q.num}`}
+                      style={styles.moreBtn}>
+                      <Text style={styles.moreBtnGlyph}>⋮</Text>
+                    </Pressable>
+                  </View>
                 </View>
-              );
-            })}
-          </View>
-        )}
-      </ScrollView>
+              </View>
+
+              {isEssay ? (
+                <View style={styles.essayMetaBox}>
+                  <Text style={styles.essayMetaText}>
+                    Manual teacher check · Not scanned on OMR bubble sheet
+                  </Text>
+                  {q.rubric ? (
+                    <Text style={styles.essayRubricText}>
+                      Rubric: {q.rubric}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <View style={styles.choicesGrid}>
+                  {q.choices.map((choiceText, cIdx) => {
+                    const letter = BUBBLE_CHOICES[cIdx];
+                    const isAnswer = letter === q.answer;
+                    return (
+                      <Pressable
+                        key={letter}
+                        onPress={() => {
+                          setMenuAnchor(null);
+                          service.setQuestionAnswer(qIdx, letter);
+                        }}
+                        style={[
+                          styles.choicePill,
+                          isAnswer
+                            ? styles.choicePillActive
+                            : styles.choicePillIdle,
+                        ]}>
+                        <Text
+                          style={[
+                            styles.choiceText,
+                            isAnswer
+                              ? styles.choiceTextActive
+                              : styles.choiceTextIdle,
+                          ]}>
+                          <Text style={styles.choiceLetter}>{letter}. </Text>
+                          {choiceText}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+          );
+        }}
+      />
 
       {/* Minimalist Add / Edit Question Modal */}
       <FormModal

@@ -1,5 +1,12 @@
-import React, {useMemo, useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {useCallback, useMemo, useState} from 'react';
+import {
+  FlatList,
+  ListRenderItemInfo,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {
@@ -7,6 +14,7 @@ import {
   DisplayHeading,
   FilterPills,
   FormModal,
+  LazyListFooter,
   MinimalField,
   NotchedCard,
   OwlMascot,
@@ -16,7 +24,7 @@ import {
 import {PAPER_SIZE_LIST} from '@constants/omr';
 import {PaperSize} from '@core/types/common';
 import {ExamCardItem} from '@data/database/SeedData';
-import {useExams, useRoster, useToast} from '@hooks/index';
+import {useExams, useLazyList, useRoster, useToast} from '@hooks/index';
 import {RootRoute, RootStackParamList} from '@navigation/routes';
 import {Colors} from '@theme/colors';
 import {Radii} from '@theme/spacing';
@@ -62,10 +70,15 @@ export const ExamsScreen: React.FC = () => {
     ? activeFilter
     : 'All';
 
-  const filtered =
-    effectiveFilter === 'All'
-      ? exams
-      : exams.filter(e => e.subject === effectiveFilter);
+  const filtered = useMemo(
+    () =>
+      effectiveFilter === 'All'
+        ? exams
+        : exams.filter(e => e.subject === effectiveFilter),
+    [exams, effectiveFilter],
+  );
+
+  const lazyExams = useLazyList(filtered, 15, effectiveFilter);
 
   const openCreateModal = () => {
     if (subjects.length === 0) {
@@ -186,83 +199,112 @@ export const ExamsScreen: React.FC = () => {
     navigation.navigate(RootRoute.ExamBuilder, {examId: editingExam.id});
   };
 
-  return (
-    <ScreenLayout activeTab="exams">
-      <View style={styles.headerRow}>
-        <DisplayHeading lightText="All your" boldText="exams" />
-        <PillButton
-          label="+ New"
-          variant="dark"
-          compact
-          onPress={openCreateModal}
-        />
-      </View>
+  const renderExamCard = useCallback(
+    ({item: ex}: ListRenderItemInfo<ExamCardItem>) => (
+      <NotchedCard
+        backgroundColor={ex.color}
+        style={styles.examCardItem}
+        onPress={() => {
+          examService.selectExam(ex.id);
+          navigation.navigate(RootRoute.ExamGenerator, {examId: ex.id});
+        }}>
+        <View style={styles.cardTopRow}>
+          <View style={styles.cardTitleCol}>
+            <Text style={styles.cardMeta} numberOfLines={1} ellipsizeMode="tail">
+              {ex.term} · {ex.section}
+            </Text>
+            <Text style={styles.cardTitle} numberOfLines={1} ellipsizeMode="tail">
+              {ex.subject}
+            </Text>
+          </View>
 
-      <FilterPills
-        options={subjectFilterOptions}
-        value={effectiveFilter}
-        onChange={val => examService.setFilter(val)}
-        style={styles.filterPills}
-      />
+          <Pressable
+            onPress={e => {
+              e.stopPropagation();
+              openEditModal(ex);
+            }}
+            hitSlop={8}
+            style={({pressed}) => [
+              styles.editChip,
+              pressed && styles.pressed,
+            ]}>
+            <Text style={styles.editChipText}>Edit</Text>
+          </Pressable>
+        </View>
 
-      {filtered.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <OwlMascot pose="empty" size={104} />
-          <Text style={styles.emptyTitle}>No {effectiveFilter} exams yet</Text>
-          <Text style={styles.emptySub}>
-            Create your first offline exam and answer key for this subject.
+        <View style={styles.cardFooter}>
+          <Text style={styles.cardDate} numberOfLines={1} ellipsizeMode="tail">
+            {ex.date} · {ex.items} items · {ex.paperSize}
           </Text>
-          <PillButton
-            label={`+ Create ${effectiveFilter} exam`}
-            variant="dark"
-            compact
-            onPress={openCreateModal}
+          <Text style={styles.cardCount}>
+            {ex.scanned} / {ex.total}
+          </Text>
+        </View>
+      </NotchedCard>
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [examService, navigation, subjects, classes],
+  );
+
+  const examKeyExtractor = useCallback((item: ExamCardItem) => item.id, []);
+
+  return (
+    <ScreenLayout activeTab="exams" scrollable={false}>
+      <FlatList
+        data={lazyExams.visibleItems}
+        renderItem={renderExamCard}
+        keyExtractor={examKeyExtractor}
+        onEndReached={lazyExams.loadMore}
+        onEndReachedThreshold={0.4}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
+        windowSize={7}
+        removeClippedSubviews
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          <View>
+            <View style={styles.headerRow}>
+              <DisplayHeading lightText="All your" boldText="exams" />
+              <PillButton
+                label="+ New"
+                variant="dark"
+                compact
+                onPress={openCreateModal}
+              />
+            </View>
+
+            <FilterPills
+              options={subjectFilterOptions}
+              value={effectiveFilter}
+              onChange={val => examService.setFilter(val)}
+              style={styles.filterPills}
+            />
+          </View>
+        }
+        ListFooterComponent={
+          <LazyListFooter
+            hasMore={lazyExams.hasMore}
+            visibleCount={lazyExams.visibleCount}
+            totalCount={lazyExams.totalCount}
           />
-        </View>
-      ) : (
-        <View style={styles.list}>
-          {filtered.map(ex => (
-            <NotchedCard
-              key={ex.id}
-              backgroundColor={ex.color}
-              onPress={() => {
-                examService.selectExam(ex.id);
-                navigation.navigate(RootRoute.ExamGenerator, {examId: ex.id});
-              }}>
-              <View style={styles.cardTopRow}>
-                <View style={styles.flex}>
-                  <Text style={styles.cardMeta}>
-                    {ex.term} · {ex.section}
-                  </Text>
-                  <Text style={styles.cardTitle}>{ex.subject}</Text>
-                </View>
-
-                <Pressable
-                  onPress={e => {
-                    e.stopPropagation();
-                    openEditModal(ex);
-                  }}
-                  hitSlop={8}
-                  style={({pressed}) => [
-                    styles.editChip,
-                    pressed && styles.pressed,
-                  ]}>
-                  <Text style={styles.editChipText}>Edit</Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.cardFooter}>
-                <Text style={styles.cardDate}>
-                  {ex.date} · {ex.items} items · {ex.paperSize}
-                </Text>
-                <Text style={styles.cardCount}>
-                  {ex.scanned} / {ex.total}
-                </Text>
-              </View>
-            </NotchedCard>
-          ))}
-        </View>
-      )}
+        }
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <OwlMascot pose="empty" size={104} />
+            <Text style={styles.emptyTitle}>No {effectiveFilter} exams yet</Text>
+            <Text style={styles.emptySub}>
+              Create your first offline exam and answer key for this subject.
+            </Text>
+            <PillButton
+              label={`+ Create ${effectiveFilter} exam`}
+              variant="dark"
+              compact
+              onPress={openCreateModal}
+            />
+          </View>
+        }
+      />
 
       {/* Minimalist Create / Edit Exam Modal */}
       <FormModal
@@ -417,6 +459,18 @@ export const ExamsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  listContent: {
+    paddingTop: 16,
+    paddingBottom: 32,
+    flexGrow: 1,
+  },
+  examCardItem: {
+    marginBottom: 14,
+  },
+  cardTitleCol: {
+    flex: 1,
+    minWidth: 0,
+  },
   dateCol: {width: 108},
   headerRow: {
     flexDirection: 'row',

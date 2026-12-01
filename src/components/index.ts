@@ -8,6 +8,7 @@ export * from './common/FormModal';
 export * from './common/MinimalField';
 export * from './common/PillButton';
 export * from './common/ToastBanner';
+export * from './common/LazyListFooter';
 export * from './layout/FloatingTabBar';
 export * from './layout/NavigationSidebar';
 export * from './layout/ScreenLayout';

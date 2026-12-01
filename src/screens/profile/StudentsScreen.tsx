@@ -15,6 +15,7 @@ import {
   DisplayHeading,
   FilterPills,
   FormModal,
+  LazyListFooter,
   MinimalField,
   OwlMascot,
   PillButton,
@@ -25,6 +26,7 @@ import {
 import {StudentRecordView} from '@data/database/SeedData';
 import {PickedSpreadsheetResult} from '@engines/backup/FilePickerEngine';
 import {
+  useLazyList,
   useProfileSettings,
   useRoster,
   useServices,
@@ -142,6 +144,12 @@ export const StudentsScreen: React.FC = () => {
       );
     });
   }, [students, activeSectionFilter, searchQuery]);
+
+  const lazyStudents = useLazyList(
+    filteredStudents,
+    15,
+    `${activeSectionFilter}|${searchQuery.trim()}`,
+  );
 
   const closeAddModal = () => {
     setAddModalOpen(false);
@@ -302,17 +310,26 @@ export const StudentsScreen: React.FC = () => {
   return (
     <ScreenLayout activeTab="profile" scrollable={false}>
       <FlatList
-        data={filteredStudents}
+        data={lazyStudents.visibleItems}
         renderItem={renderItem}
         keyExtractor={keyExtractor}
+        onEndReached={lazyStudents.loadMore}
+        onEndReachedThreshold={0.4}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        initialNumToRender={20}
-        maxToRenderPerBatch={20}
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
         windowSize={7}
         removeClippedSubviews
         contentContainerStyle={styles.listContent}
+        ListFooterComponent={
+          <LazyListFooter
+            hasMore={lazyStudents.hasMore}
+            visibleCount={lazyStudents.visibleCount}
+            totalCount={lazyStudents.totalCount}
+          />
+        }
         ListHeaderComponent={
           <View>
             <BackHeader

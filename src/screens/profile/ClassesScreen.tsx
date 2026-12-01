@@ -14,6 +14,7 @@ import {
   BackHeader,
   DisplayHeading,
   FormModal,
+  LazyListFooter,
   MinimalField,
   OwlMascot,
   PillButton,
@@ -21,7 +22,13 @@ import {
   SearchIcon,
 } from '@components/index';
 import {ClassSectionView} from '@data/database/SeedData';
-import {useExams, useProfileSettings, useRoster, useToast} from '@hooks/index';
+import {
+  useExams,
+  useLazyList,
+  useProfileSettings,
+  useRoster,
+  useToast,
+} from '@hooks/index';
 import {RootRoute, RootStackParamList} from '@navigation/routes';
 import {Colors} from '@theme/colors';
 import {Radii} from '@theme/spacing';
@@ -97,6 +104,8 @@ export const ClassesScreen: React.FC = () => {
     [classes],
   );
 
+  const lazyClasses = useLazyList(filteredClasses, 15, searchQuery.trim());
+
   const openAdd = () => {
     setEditing(null);
     setGrade('');
@@ -162,17 +171,26 @@ export const ClassesScreen: React.FC = () => {
   return (
     <ScreenLayout activeTab="profile" scrollable={false}>
       <FlatList
-        data={filteredClasses}
+        data={lazyClasses.visibleItems}
         renderItem={renderItem}
         keyExtractor={keyExtractor}
+        onEndReached={lazyClasses.loadMore}
+        onEndReachedThreshold={0.4}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        initialNumToRender={18}
-        maxToRenderPerBatch={18}
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
         windowSize={7}
         removeClippedSubviews
         contentContainerStyle={styles.listContent}
+        ListFooterComponent={
+          <LazyListFooter
+            hasMore={lazyClasses.hasMore}
+            visibleCount={lazyClasses.visibleCount}
+            totalCount={lazyClasses.totalCount}
+          />
+        }
         ListHeaderComponent={
           <View>
             <BackHeader

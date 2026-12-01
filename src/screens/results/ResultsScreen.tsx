@@ -14,6 +14,7 @@ import {
   DisplayHeading,
   FilterPills,
   FormModal,
+  LazyListFooter,
   NotchedCard,
   OwlMascot,
   PillButton,
@@ -22,17 +23,38 @@ import {
   SegmentedControl,
 } from '@components/index';
 import {StudentRecordView} from '@data/database/SeedData';
-import {useExams, useRoster, useScanning} from '@hooks/index';
+import {useExams, useLazyList, useRoster, useScanning} from '@hooks/index';
 import {RootRoute, RootStackParamList} from '@navigation/routes';
 import {Colors} from '@theme/colors';
 import {Radii} from '@theme/spacing';
-import {DashboardSorter, ResultsGroupMode} from '@utils/DashboardSorter';
+import {
+  DashboardSorter,
+  ResultsGroupMode,
+  SectionPassingSummary,
+  YearPassingSummary,
+} from '@utils/DashboardSorter';
 import {ScoreCalculator} from '@utils/ScoreCalculator';
 
 type ResultsTab = 'analytics' | 'students';
 type StudentSortMode = 'section' | 'score-desc' | 'score-asc' | 'name';
 
-const INITIAL_BREAKDOWN_LIMIT = 10;
+interface SubjectPassingRow {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly passingRate: number;
+  readonly detail: string;
+}
+
+type ResultsFeedItem =
+  | {readonly kind: 'section-header'; readonly key: string; readonly title: string; readonly count?: number}
+  | {readonly kind: 'muted-note'; readonly key: string; readonly text: string}
+  | {readonly kind: 'breakdown-section'; readonly key: string; readonly row: SectionPassingSummary}
+  | {readonly kind: 'breakdown-year'; readonly key: string; readonly row: YearPassingSummary}
+  | {readonly kind: 'breakdown-subject'; readonly key: string; readonly row: SubjectPassingRow}
+  | {readonly kind: 'all-passed'; readonly key: string}
+  | {readonly kind: 'empty-analytics'; readonly key: string}
+  | {readonly kind: 'student'; readonly key: string; readonly student: StudentRecordView; readonly mode: 'fail' | 'all'};
 
 const GROUP_OPTIONS: ReadonlyArray<{label: string; value: ResultsGroupMode}> = [
   {label: 'Section', value: 'section'},
@@ -131,10 +153,8 @@ export const ResultsScreen: React.FC = () => {
   const [sectionFilter, setSectionFilter] = useState<string>('ALL');
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [studentQuery, setStudentQuery] = useState('');
-  const [showAllBreakdown, setShowAllBreakdown] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
 
-  // Pre-build O(1) class lookup map so year extraction never scans classes linearly per student
   const classLookup = useMemo(
     () => DashboardSorter.buildClassLookup(classes),
     [classes],
@@ -201,7 +221,6 @@ export const ResultsScreen: React.FC = () => {
 
   const hasActiveFilters = activeFilterCount > 0;
 
-  // Sections that have exams matching the active subject filter
   const sectionsMatchingSubject = useMemo(() => {
     if (activeSubjectFilter === 'ALL') {
       return null;
@@ -216,7 +235,6 @@ export const ResultsScreen: React.FC = () => {
     return matched;
   }, [exams, activeSubjectFilter]);
 
-  // Single O(N) pass with cached section -> year resolution
   const filteredStudents = useMemo(() => {
     const yearKey = activeYearFilter.toLowerCase();
     const secKey = activeSectionFilter.toLowerCase();
@@ -317,8 +335,7 @@ export const ResultsScreen: React.FC = () => {
     [filteredStudents, classes, exams],
   );
 
-  // Pre-group filteredStudents by section once so subjectSummaries runs in O(N + E + Subjects)
-  const subjectSummaries = useMemo(() => {
+  const subjectSummaries = useMemo<SubjectPassingRow[]>(() => {
     const sectionTotals = new Map<
       string,
       {passed: number; total: number}
@@ -419,6 +436,127 @@ export const ResultsScreen: React.FC = () => {
     [filteredStudents],
   );
 
+  // Unified flat data feed so BOTH breakdown rows and student scores lazy-load smoothly in batches of 15
+  const fullFeed = useMemo<ResultsFeedItem[]>(() => {
+    if (activeTab === 'students') {
+      return sortedFilteredStudents.map(student => ({
+        kind: 'student',
+        key: `st-${student.id}`,
+        student,
+        mode: 'all',
+      }));
+    }
+
+    const items: ResultsFeedItem[] = [];
+    const breakdownTitle =
+      groupMode === 'section'
+        ? 'Passing rate by class & section'
+        : groupMode === 'subject'
+        ? 'Passing rate by subject'
+        : 'Passing rate by year / grade';
+
+    const breakdownCount =
+      groupMode === 'section'
+        ? sectionSummaries.length
+        : groupMode === 'year'
+        ? yearSummaries.length
+        : subjectSummaries.length;
+
+    items.push({
+      kind: 'section-header',
+      key: 'hdr-breakdown',
+      title: breakdownTitle,
+      count: breakdownCount > 0 ? breakdownCount : undefined,
+    });
+
+    if (groupMode === 'section') {
+      if (sectionSummaries.length === 0) {
+        items.push({
+          kind: 'muted-note',
+          key: 'empty-sec',
+          text: 'No class section records match the active filter.',
+        });
+      } else {
+        for (const row of sectionSummaries) {
+          items.push({
+            kind: 'breakdown-section',
+            key: `sec-${row.section}`,
+            row,
+          });
+        }
+      }
+    } else if (groupMode === 'year') {
+      if (yearSummaries.length === 0) {
+        items.push({
+          kind: 'muted-note',
+          key: 'empty-yr',
+          text: 'No year level records match the active filter.',
+        });
+      } else {
+        for (const row of yearSummaries) {
+          items.push({
+            kind: 'breakdown-year',
+            key: `yr-${row.yearLevel}`,
+            row,
+          });
+        }
+      }
+    } else if (subjectSummaries.length === 0) {
+      items.push({
+        kind: 'muted-note',
+        key: 'empty-sub',
+        text: 'No subjects match the active filter.',
+      });
+    } else {
+      for (const row of subjectSummaries) {
+        items.push({
+          kind: 'breakdown-subject',
+          key: `sub-${row.id}`,
+          row,
+        });
+      }
+    }
+
+    items.push({
+      kind: 'section-header',
+      key: 'hdr-below',
+      title: 'Students below 75% passing',
+      count: belowPassing.length > 0 ? belowPassing.length : undefined,
+    });
+
+    if (filteredStudents.length === 0) {
+      items.push({kind: 'empty-analytics', key: 'empty-analytics'});
+    } else if (belowPassing.length === 0) {
+      items.push({kind: 'all-passed', key: 'all-passed'});
+    } else {
+      for (const student of belowPassing) {
+        items.push({
+          kind: 'student',
+          key: `fail-${student.id}`,
+          student,
+          mode: 'fail',
+        });
+      }
+    }
+
+    return items;
+  }, [
+    activeTab,
+    sortedFilteredStudents,
+    groupMode,
+    sectionSummaries,
+    yearSummaries,
+    subjectSummaries,
+    filteredStudents.length,
+    belowPassing,
+  ]);
+
+  const lazyFeed = useLazyList(
+    fullFeed,
+    15,
+    `${activeTab}|${groupMode}|${studentSort}|${activeYearFilter}|${activeSectionFilter}|${activeSubjectFilter}|${studentQuery.trim()}`,
+  );
+
   const resetFilters = useCallback(() => {
     setYearFilter('ALL');
     setSectionFilter('ALL');
@@ -449,50 +587,217 @@ export const ResultsScreen: React.FC = () => {
       ? 'Lowest'
       : 'A–Z';
 
-  const visibleSectionRows = showAllBreakdown
-    ? sectionSummaries
-    : sectionSummaries.slice(0, INITIAL_BREAKDOWN_LIMIT);
-  const visibleYearRows = showAllBreakdown
-    ? yearSummaries
-    : yearSummaries.slice(0, INITIAL_BREAKDOWN_LIMIT);
-  const visibleSubjectRows = showAllBreakdown
-    ? subjectSummaries
-    : subjectSummaries.slice(0, INITIAL_BREAKDOWN_LIMIT);
+  const renderFeedItem = useCallback(
+    ({item}: ListRenderItemInfo<ResultsFeedItem>) => {
+      switch (item.kind) {
+        case 'section-header':
+          return (
+            <View
+              style={[
+                styles.sectionHeaderRow,
+                item.key === 'hdr-below' && styles.belowHeaderSpacer,
+              ]}>
+              <Text style={styles.sectionLabel}>{item.title}</Text>
+              {item.count !== undefined ? (
+                <Text
+                  style={[
+                    styles.sectionCountMeta,
+                    item.key === 'hdr-below' && styles.sectionCountFail,
+                  ]}>
+                  {item.count}
+                </Text>
+              ) : null}
+            </View>
+          );
 
-  const currentBreakdownTotal =
-    groupMode === 'section'
-      ? sectionSummaries.length
-      : groupMode === 'year'
-      ? yearSummaries.length
-      : subjectSummaries.length;
+        case 'muted-note':
+          return <Text style={styles.mutedNote}>{item.text}</Text>;
 
-  const listData =
-    activeTab === 'analytics' ? belowPassing : sortedFilteredStudents;
+        case 'breakdown-section':
+          return (
+            <Pressable
+              onPress={() =>
+                setSectionFilter(
+                  activeSectionFilter.toLowerCase() ===
+                    item.row.section.toLowerCase()
+                    ? 'ALL'
+                    : item.row.section,
+                )
+              }
+              style={({pressed}) => [styles.row, pressed && styles.rowPressed]}>
+              <View style={styles.rowLeft}>
+                <View
+                  style={[
+                    styles.dot,
+                    {
+                      backgroundColor:
+                        item.row.passingRate >= 75
+                          ? Colors.limeDeep
+                          : Colors.coral,
+                    },
+                  ]}
+                />
+                <View style={styles.rowTextCol}>
+                  <Text
+                    style={styles.studentName}
+                    numberOfLines={1}
+                    ellipsizeMode="tail">
+                    {item.row.section}
+                  </Text>
+                  <Text
+                    style={styles.studentMeta}
+                    numberOfLines={1}
+                    ellipsizeMode="tail">
+                    {item.row.yearLevel} · {item.row.passedCount}/
+                    {item.row.totalStudents} passed
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.rateText}>{item.row.passingRate}%</Text>
+            </Pressable>
+          );
 
-  const renderStudentItem = useCallback(
-    ({item}: ListRenderItemInfo<StudentRecordView>) => (
-      <ResultStudentRow
-        student={item}
-        mode={activeTab === 'analytics' ? 'fail' : 'all'}
-        onPress={handleOpenStudentReview}
-      />
-    ),
-    [activeTab, handleOpenStudentReview],
+        case 'breakdown-year':
+          return (
+            <Pressable
+              onPress={() =>
+                setYearFilter(
+                  activeYearFilter.toLowerCase() ===
+                    item.row.yearLevel.toLowerCase()
+                    ? 'ALL'
+                    : item.row.yearLevel,
+                )
+              }
+              style={({pressed}) => [styles.row, pressed && styles.rowPressed]}>
+              <View style={styles.rowLeft}>
+                <View
+                  style={[
+                    styles.dot,
+                    {
+                      backgroundColor:
+                        item.row.passingRate >= 75
+                          ? Colors.limeDeep
+                          : Colors.coral,
+                    },
+                  ]}
+                />
+                <View style={styles.rowTextCol}>
+                  <Text
+                    style={styles.studentName}
+                    numberOfLines={1}
+                    ellipsizeMode="tail">
+                    {item.row.yearLevel}
+                  </Text>
+                  <Text
+                    style={styles.studentMeta}
+                    numberOfLines={1}
+                    ellipsizeMode="tail">
+                    {item.row.sectionCount}{' '}
+                    {item.row.sectionCount === 1 ? 'section' : 'sections'} ·{' '}
+                    {item.row.passedCount}/{item.row.totalStudents} passed
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.rateText}>{item.row.passingRate}%</Text>
+            </Pressable>
+          );
+
+        case 'breakdown-subject':
+          return (
+            <Pressable
+              onPress={() =>
+                setSubjectFilter(
+                  activeSubjectFilter.toLowerCase() ===
+                    item.row.name.toLowerCase()
+                    ? 'ALL'
+                    : item.row.name,
+                )
+              }
+              style={({pressed}) => [styles.row, pressed && styles.rowPressed]}>
+              <View style={styles.rowLeft}>
+                <View style={[styles.dot, {backgroundColor: item.row.color}]} />
+                <View style={styles.rowTextCol}>
+                  <Text
+                    style={styles.studentName}
+                    numberOfLines={1}
+                    ellipsizeMode="tail">
+                    {item.row.name}
+                  </Text>
+                  <Text
+                    style={styles.studentMeta}
+                    numberOfLines={1}
+                    ellipsizeMode="tail">
+                    {item.row.detail}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.rateText}>{item.row.passingRate}%</Text>
+            </Pressable>
+          );
+
+        case 'all-passed':
+          return (
+            <View style={styles.allPassCard}>
+              <OwlMascot pose="checked" size={58} />
+              <Text style={styles.allPassText}>All students passed ≥75%!</Text>
+            </View>
+          );
+
+        case 'empty-analytics':
+          return (
+            <View style={styles.allPassCard}>
+              <OwlMascot pose="empty" size={96} />
+              <Text style={styles.allPassText}>
+                {hasActiveFilters ? 'No matching students' : 'No results yet'}
+              </Text>
+              <Text style={styles.allPassSub}>
+                {hasActiveFilters
+                  ? 'Try clearing or changing your year, section, or subject filter.'
+                  : 'Checked student scores and analytics will appear here.'}
+              </Text>
+              {hasActiveFilters ? (
+                <Pressable onPress={resetFilters} style={styles.resetPill}>
+                  <Text style={styles.resetPillText}>Reset filters</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          );
+
+        case 'student':
+          return (
+            <ResultStudentRow
+              student={item.student}
+              mode={item.mode}
+              onPress={handleOpenStudentReview}
+            />
+          );
+      }
+    },
+    [
+      activeSectionFilter,
+      activeYearFilter,
+      activeSubjectFilter,
+      hasActiveFilters,
+      resetFilters,
+      handleOpenStudentReview,
+    ],
   );
 
-  const keyExtractor = useCallback((item: StudentRecordView) => item.id, []);
+  const keyExtractor = useCallback((item: ResultsFeedItem) => item.key, []);
 
   return (
     <ScreenLayout activeTab="results" scrollable={false}>
       <FlatList
-        data={listData}
-        renderItem={renderStudentItem}
+        data={lazyFeed.visibleItems}
+        renderItem={renderFeedItem}
         keyExtractor={keyExtractor}
+        onEndReached={lazyFeed.loadMore}
+        onEndReachedThreshold={0.4}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        initialNumToRender={16}
-        maxToRenderPerBatch={16}
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
         windowSize={7}
         removeClippedSubviews
         contentContainerStyle={styles.listContent}
@@ -510,9 +815,7 @@ export const ResultsScreen: React.FC = () => {
 
             <SegmentedControl
               value={activeTab}
-              onChange={nextTab => {
-                setActiveTab(nextTab);
-              }}
+              onChange={setActiveTab}
               options={[
                 {label: 'Analytics', value: 'analytics'},
                 {label: 'Student scores', value: 'students'},
@@ -611,264 +914,49 @@ export const ResultsScreen: React.FC = () => {
             ) : null}
 
             {activeTab === 'analytics' ? (
-              <View>
-                <View style={styles.kpiRow}>
-                  <NotchedCard
-                    backgroundColor={Colors.lime}
-                    style={styles.kpiCard}>
-                    <Text style={styles.kpiLabel}>Passing rate</Text>
-                    <Text style={styles.kpiValue}>{summary.passingRate}%</Text>
-                  </NotchedCard>
-                  <NotchedCard
-                    backgroundColor={Colors.purple}
-                    style={styles.kpiCard}>
-                    <Text style={styles.kpiLabel}>Mean score</Text>
-                    <Text style={styles.kpiValue}>{summary.meanScore}</Text>
-                  </NotchedCard>
-                </View>
-
-                {/* Sorted Passing Rate Breakdown (Per Class/Section, Subject, or Year/Grade) */}
-                <View style={styles.breakdownSection}>
-                  <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.sectionLabel}>
-                      {groupMode === 'section'
-                        ? 'Passing rate by class & section'
-                        : groupMode === 'subject'
-                        ? 'Passing rate by subject'
-                        : 'Passing rate by year / grade'}
-                    </Text>
-                    {currentBreakdownTotal > INITIAL_BREAKDOWN_LIMIT ? (
-                      <Pressable
-                        onPress={() => setShowAllBreakdown(prev => !prev)}
-                        hitSlop={8}>
-                        <Text style={styles.toggleMoreLink}>
-                          {showAllBreakdown
-                            ? 'Show less'
-                            : `Show all (${currentBreakdownTotal})`}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-
-                  {groupMode === 'section' ? (
-                    visibleSectionRows.length === 0 ? (
-                      <Text style={styles.mutedNote}>
-                        No class section records match the active filter.
-                      </Text>
-                    ) : (
-                      visibleSectionRows.map(row => (
-                        <Pressable
-                          key={row.section}
-                          onPress={() =>
-                            setSectionFilter(
-                              activeSectionFilter.toLowerCase() ===
-                                row.section.toLowerCase()
-                                ? 'ALL'
-                                : row.section,
-                            )
-                          }
-                          style={({pressed}) => [
-                            styles.row,
-                            pressed && styles.rowPressed,
-                          ]}>
-                          <View style={styles.rowLeft}>
-                            <View
-                              style={[
-                                styles.dot,
-                                {
-                                  backgroundColor:
-                                    row.passingRate >= 75
-                                      ? Colors.limeDeep
-                                      : Colors.coral,
-                                },
-                              ]}
-                            />
-                            <View style={styles.rowTextCol}>
-                              <Text
-                                style={styles.studentName}
-                                numberOfLines={1}
-                                ellipsizeMode="tail">
-                                {row.section}
-                              </Text>
-                              <Text
-                                style={styles.studentMeta}
-                                numberOfLines={1}
-                                ellipsizeMode="tail">
-                                {row.yearLevel} · {row.passedCount}/
-                                {row.totalStudents} passed
-                              </Text>
-                            </View>
-                          </View>
-                          <Text style={styles.rateText}>
-                            {row.passingRate}%
-                          </Text>
-                        </Pressable>
-                      ))
-                    )
-                  ) : groupMode === 'year' ? (
-                    visibleYearRows.length === 0 ? (
-                      <Text style={styles.mutedNote}>
-                        No year level records match the active filter.
-                      </Text>
-                    ) : (
-                      visibleYearRows.map(row => (
-                        <Pressable
-                          key={row.yearLevel}
-                          onPress={() =>
-                            setYearFilter(
-                              activeYearFilter.toLowerCase() ===
-                                row.yearLevel.toLowerCase()
-                                ? 'ALL'
-                                : row.yearLevel,
-                            )
-                          }
-                          style={({pressed}) => [
-                            styles.row,
-                            pressed && styles.rowPressed,
-                          ]}>
-                          <View style={styles.rowLeft}>
-                            <View
-                              style={[
-                                styles.dot,
-                                {
-                                  backgroundColor:
-                                    row.passingRate >= 75
-                                      ? Colors.limeDeep
-                                      : Colors.coral,
-                                },
-                              ]}
-                            />
-                            <View style={styles.rowTextCol}>
-                              <Text
-                                style={styles.studentName}
-                                numberOfLines={1}
-                                ellipsizeMode="tail">
-                                {row.yearLevel}
-                              </Text>
-                              <Text
-                                style={styles.studentMeta}
-                                numberOfLines={1}
-                                ellipsizeMode="tail">
-                                {row.sectionCount}{' '}
-                                {row.sectionCount === 1
-                                  ? 'section'
-                                  : 'sections'}{' '}
-                                · {row.passedCount}/{row.totalStudents} passed
-                              </Text>
-                            </View>
-                          </View>
-                          <Text style={styles.rateText}>
-                            {row.passingRate}%
-                          </Text>
-                        </Pressable>
-                      ))
-                    )
-                  ) : visibleSubjectRows.length === 0 ? (
-                    <Text style={styles.mutedNote}>
-                      No subjects match the active filter.
-                    </Text>
-                  ) : (
-                    visibleSubjectRows.map(sub => (
-                      <Pressable
-                        key={sub.id}
-                        onPress={() =>
-                          setSubjectFilter(
-                            activeSubjectFilter.toLowerCase() ===
-                              sub.name.toLowerCase()
-                              ? 'ALL'
-                              : sub.name,
-                          )
-                        }
-                        style={({pressed}) => [
-                          styles.row,
-                          pressed && styles.rowPressed,
-                        ]}>
-                        <View style={styles.rowLeft}>
-                          <View
-                            style={[styles.dot, {backgroundColor: sub.color}]}
-                          />
-                          <View style={styles.rowTextCol}>
-                            <Text
-                              style={styles.studentName}
-                              numberOfLines={1}
-                              ellipsizeMode="tail">
-                              {sub.name}
-                            </Text>
-                            <Text
-                              style={styles.studentMeta}
-                              numberOfLines={1}
-                              ellipsizeMode="tail">
-                              {sub.detail}
-                            </Text>
-                          </View>
-                        </View>
-                        <Text style={styles.rateText}>{sub.passingRate}%</Text>
-                      </Pressable>
-                    ))
-                  )}
-                </View>
-
-                <View style={styles.sectionHeaderRow}>
-                  <Text style={styles.sectionLabel}>
-                    Students below 75% passing
-                  </Text>
-                  {belowPassing.length > 0 ? (
-                    <Text style={styles.sectionCountMeta}>
-                      {belowPassing.length}
-                    </Text>
-                  ) : null}
-                </View>
+              <View style={styles.kpiRow}>
+                <NotchedCard
+                  backgroundColor={Colors.lime}
+                  style={styles.kpiCard}>
+                  <Text style={styles.kpiLabel}>Passing rate</Text>
+                  <Text style={styles.kpiValue}>{summary.passingRate}%</Text>
+                </NotchedCard>
+                <NotchedCard
+                  backgroundColor={Colors.purple}
+                  style={styles.kpiCard}>
+                  <Text style={styles.kpiLabel}>Mean score</Text>
+                  <Text style={styles.kpiValue}>{summary.meanScore}</Text>
+                </NotchedCard>
               </View>
             ) : null}
           </View>
         }
+        ListFooterComponent={
+          <LazyListFooter
+            hasMore={lazyFeed.hasMore}
+            visibleCount={lazyFeed.visibleCount}
+            totalCount={lazyFeed.totalCount}
+          />
+        }
         ListEmptyComponent={
-          activeTab === 'analytics' ? (
-            filteredStudents.length === 0 ? (
-              <View style={styles.allPassCard}>
-                <OwlMascot pose="empty" size={96} />
-                <Text style={styles.allPassText}>
-                  {hasActiveFilters ? 'No matching students' : 'No results yet'}
-                </Text>
-                <Text style={styles.allPassSub}>
-                  {hasActiveFilters
-                    ? 'Try clearing or changing your year, section, or subject filter.'
-                    : 'Checked student scores and analytics will appear here.'}
-                </Text>
-                {hasActiveFilters ? (
-                  <Pressable onPress={resetFilters} style={styles.resetPill}>
-                    <Text style={styles.resetPillText}>Reset filters</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : (
-              <View style={styles.allPassCard}>
-                <OwlMascot pose="checked" size={58} />
-                <Text style={styles.allPassText}>
-                  All students passed ≥75%!
-                </Text>
-              </View>
-            )
-          ) : (
-            <View style={styles.allPassCard}>
-              <OwlMascot pose="empty" size={96} />
-              <Text style={styles.allPassText}>
-                {hasActiveFilters || studentQuery.trim()
-                  ? 'No matching students'
-                  : 'No student scores yet'}
-              </Text>
-              <Text style={styles.allPassSub}>
-                {hasActiveFilters || studentQuery.trim()
-                  ? 'Try another search term or clear your active filters.'
-                  : 'Scan papers to record student scores offline.'}
-              </Text>
-              {hasActiveFilters || studentQuery.trim() ? (
-                <Pressable onPress={resetFilters} style={styles.resetPill}>
-                  <Text style={styles.resetPillText}>Reset filters</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          )
+          <View style={styles.allPassCard}>
+            <OwlMascot pose="empty" size={96} />
+            <Text style={styles.allPassText}>
+              {hasActiveFilters || studentQuery.trim()
+                ? 'No matching students'
+                : 'No student scores yet'}
+            </Text>
+            <Text style={styles.allPassSub}>
+              {hasActiveFilters || studentQuery.trim()
+                ? 'Try another search term or clear your active filters.'
+                : 'Scan papers to record student scores offline.'}
+            </Text>
+            {hasActiveFilters || studentQuery.trim() ? (
+              <Pressable onPress={resetFilters} style={styles.resetPill}>
+                <Text style={styles.resetPillText}>Reset filters</Text>
+              </Pressable>
+            ) : null}
+          </View>
         }
       />
 
@@ -909,10 +997,7 @@ export const ResultsScreen: React.FC = () => {
                 return (
                   <Pressable
                     key={opt.value}
-                    onPress={() => {
-                      setGroupMode(opt.value);
-                      setShowAllBreakdown(false);
-                    }}
+                    onPress={() => setGroupMode(opt.value)}
                     style={[styles.sortBtn, active && styles.sortBtnActive]}>
                     <Text
                       numberOfLines={1}
@@ -1131,15 +1216,15 @@ const styles = StyleSheet.create({
     marginTop: 4,
     fontVariant: ['tabular-nums'],
   },
-  breakdownSection: {
-    marginBottom: 22,
-  },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
     marginBottom: 6,
+  },
+  belowHeaderSpacer: {
+    marginTop: 22,
   },
   sectionLabel: {
     fontSize: 12.5,
@@ -1149,13 +1234,11 @@ const styles = StyleSheet.create({
   sectionCountMeta: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: Colors.coralDeep,
+    color: Colors.inkMuted,
     fontVariant: ['tabular-nums'],
   },
-  toggleMoreLink: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: Colors.purpleDeep,
+  sectionCountFail: {
+    color: Colors.coralDeep,
   },
   mutedNote: {
     fontSize: 12,
